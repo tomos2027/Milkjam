@@ -175,8 +175,11 @@
 #define TOKEN_SOUND_PSG 151
 #define TOKEN_IR_OUT 152
 //===== NEO.*/WS.*/NEOSCROLL.*/PCA9685.*/DISTANCE (IchigoJam-RP2040Zero-NTSCから移植) =====
-#define TOKEN_DISTANCE 153 // DISTANCE(trig_out,echo_in) → HC-SR04超音波距離 (cm、応答なし=-1)
-#define TOKEN_RGB 154 // RGB(r,g,b) → RGB332 (WS.MODE 1/2・COLOR用)
+//※配列の実順 (TOKENS[] index 149=RGB(、150=DISTANCE( → ID=index+4) に合わせる
+//(初回移植時に定義値が配列と入れ替わり、RGB(/DISTANCE(が互いのパース処理に
+// ヒットしてSyntax errorになる不具合があったため修正)
+#define TOKEN_RGB 153 // RGB(r,g,b) → RGB332 (WS.MODE 1/2・COLOR用)
+#define TOKEN_DISTANCE 154 // DISTANCE(trig_out,echo_in) → HC-SR04超音波距離 (cm、応答なし=-1)
 #define TOKEN_NEO_RGB 155 // NEO.RGB(r,g,b) → RGB555パック色 (0-32767)
 #define TOKEN_NEO_GETPIXEL 156 // NEO.GETPIXEL(pos) → パック色
 #define TOKEN_NEO_DIM 157 // NEO.DIM(COLOR,gain) → 明るさ調整 (gain 0-512、256=等倍)
