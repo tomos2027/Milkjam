@@ -75,8 +75,8 @@ int IJB_distance(int trig_port, int echo_port) {
     gpio_pull_down(echo);
     busy_wait_us(60);//センサ安定待ち
     //映像DMA (DMA_IRQ_0/1) 以外の割込みを停止 (SAVEと同じNVICマスク方式)
-    uint32_t nvic_state = nvic_hw->iser[0];
-    nvic_hw->icer[0] = nvic_state & ~((1u << DMA_IRQ_0) | (1u << DMA_IRQ_1));
+    uint32_t nvic_state = NVIC_EN_GET();
+    NVIC_EN_CLR(nvic_state & ~((1u << DMA_IRQ_0) | (1u << DMA_IRQ_1)));
     uint32_t max_us = 0;
     for (int attempt = 0; attempt < 3; attempt++) {
         if (attempt) {
@@ -112,7 +112,7 @@ int IJB_distance(int trig_port, int echo_port) {
             max_us = us;
         }
     }
-    nvic_hw->iser[0] = nvic_state;
+    NVIC_EN_SET(nvic_state);
     if (max_us < 100) {//有効なパルスなし (2cm≒116µs未満は反射打ち消し/範囲外)
         return -1;
     }

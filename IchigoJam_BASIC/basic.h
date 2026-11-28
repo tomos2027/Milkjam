@@ -4114,7 +4114,7 @@ S_INLINE void command_iot_out() {
 #endif
 
 S_INLINE void command_ws_out() {
-	//WS.LED port,n[,repeat] ポート選択式 (4K版): port=1-7 (OUT1-6、7=LED/GP2)、n=LED数、色データは[0]〜、repeat=送信回数 (省略時1)
+	//WS.LED port,n[,repeat] ポート選択式 (4K版): port=1-7 (OUT1-6、7=LED/GP2)、9-11 (IN2/IN3/IN4共有)、n=LED数、色データはWS.MODEに従う、repeat=送信回数 (省略時1)
 	int port = token_expression();
 	IJB_ERR_CHK();
 	int code = token_getCode();

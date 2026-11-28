@@ -21,6 +21,16 @@
 #include "hardware/clocks.h"
 #include "hardware/structs/scb.h"
 #include "hardware/structs/nvic.h" // IJB_distance/DISTANCEの割込みマスク (NVIC_ISER/ICER)
+//nvic_hwのiser/icerはRP2040ではスカラ、RP2350では配列 (1要素) のため共通マクロで吸収
+#if PICO_RP2350
+#define NVIC_EN_GET() (nvic_hw->iser[0])
+#define NVIC_EN_CLR(v) (nvic_hw->icer[0] = (v))
+#define NVIC_EN_SET(v) (nvic_hw->iser[0] = (v))
+#else
+#define NVIC_EN_GET() (nvic_hw->iser)
+#define NVIC_EN_CLR(v) (nvic_hw->icer = (v))
+#define NVIC_EN_SET(v) (nvic_hw->iser = (v))
+#endif
 #include "hardware/i2c.h"
 // SDK定義の後、BASIC命令定義の前にSDドライバーを読み込む (SDON/SDOFF、SAVE/LOAD 200-299)
 // ※tft.hがsd_pins_reservedを参照するため、tft.hより前である必要がある
