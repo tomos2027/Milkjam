@@ -20,6 +20,7 @@
 #include "hardware/pwm.h"
 #include "hardware/clocks.h"
 #include "hardware/structs/scb.h"
+#include "hardware/structs/nvic.h" // IJB_distance/DISTANCEの割込みマスク (NVIC_ISER/ICER)
 #include "hardware/i2c.h"
 // SDK定義の後、BASIC命令定義の前にSDドライバーを読み込む (SDON/SDOFF、SAVE/LOAD 200-299)
 // ※tft.hがsd_pins_reservedを参照するため、tft.hより前である必要がある
@@ -85,10 +86,12 @@
 #include "system.h"
 #include "sound.h"
 #include "ext_ws.h"
+#include "ext_pca9685.h" // PCA9685 (I2C 16ch PWM/サーボドライバ) コマンド
 #include "ext_wifi.h" // Pico W: WiFi (CYW43+lwIP) 接続管理 (IOTPAD)
 #include "iotpad_sensors.h" // Pico W: IOTPADセンサードライバ (BME280/BH1750/LTR390/VL53L0X/DS18B20/DS3231)
 #include "iotpad_tb.h" // Pico W: IOTPAD ThingsBoard送信 (lwIP HTTP、フェーズ5) ※iotpad_oled.hより前 (画面4がキュー数等を参照)
 #include "oled_fonts.h" // Pico W: 事前デコード済みU8g2フォントデータ (OLED用)
+#include "ext_neo.h" // NEO.*/WS.*/NEOSCROLL.* WS2812マトリクス (oled_fonts.h後、WS.MODE/WS.PUT状態はbasic.h)
 #include "iotpad_oled.h" // Pico W: IOTPAD OLED表示 (SSD1306 128x64)
 #include "ext_iotpad.h" // Pico W: IOTPAD「EJ」コマンド
 #include "mainc_functions.h"

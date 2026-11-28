@@ -38,6 +38,8 @@ static void oled_buf_pixel(int x, int y, bool on) {
     if (on) oled_buf[y / 8 * OLED_WIDTH + x] |= (1 << (y & 7));
     else    oled_buf[y / 8 * OLED_WIDTH + x] &= ~(1 << (y & 7));
 }
+#ifndef OLED_FONT_TABLES_DEFINED
+#define OLED_FONT_TABLES_DEFINED
 
 //===== フォントテーブル (padのFONT_TABLE準拠) =====
 static const OLED_Char* oled_font_tables[OLED_FONT_COUNT] = {
@@ -50,6 +52,7 @@ static const OLED_Char* oled_font_tables[OLED_FONT_COUNT] = {
 static const char* oled_font_names[OLED_FONT_COUNT] = { "5x7", "6x12", "8x13", "9x15", "10x20" };
 static const uint8_t oled_font_h[OLED_FONT_COUNT] = { 7, 12, 13, 15, 20 };       // フォント高さ
 static const int8_t oled_font_yoff[OLED_FONT_COUNT] = { 0, 0, -1, 0, 0 };       // pad準拠のy補正 (8x13は上に1px)
+#endif
 
 //起動時のフォント番号設定 (flash設定。ext_wifi.hのiotpad_load_settingsから呼ばれる)
 void iotpad_oled_load_font(int idx) {

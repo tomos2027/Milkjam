@@ -8,10 +8,12 @@
 #ifdef IJB_USE_EXCEPTION
 #define IJB_ERR_CHK()
 #define IJB_ERR_CHK1(n)
+
 #define IJB_ERR_CHKB(n)
 #define IJB_ERR_RETURN1(x)
 #define IJB_ERR_RETURN()
 #else
+static int IJB_distance(int trig_port, int echo_port); // HC-SR04超音波距離 (cm、応答なし=-1、io.hで定義)
 #define IJB_ERR_CHK() if (_g.err) return;
 #define IJB_ERR_CHK1(n) if (_g.err) return 0;
 #define IJB_ERR_CHKB(n) if (_g.err) break;
@@ -131,6 +133,45 @@ static void iot_out2(int ad, int len, int flash);
 #endif
 
 static void ws_out(int port, int nled, int reapeat);
+static void ws_data_reset(); // WS.MODE/バッファのリセット (CLV実行時と起動時、下記で定義)
+
+//===== WS2812 NeoMatrix データモード (WS.MODE) =====
+//WS.LEDが読み込むピクセルデータの形式と開始位置。CLV実行時と起動時にリセットされる
+//(basic_clearVarsからws_data_reset()を呼ぶ。メインコンテキストのみで読み書きするため非volatile)
+#define WS_MODE_RGB888  0 // 配列3要素/1px: [o]=G [o+1]=R [o+2]=B (従来互換・既定)
+#define WS_MODE_RGB332  1 // 配列1要素/1px: RGB332 (RRRGGGBB)
+#define WS_MODE_RGB332X2 2 // 配列1要素/2px: 下位バイト=1個目、上位バイト=2個目 (RGB332)
+#define WS_MODE_BUFFER  3 // 専用バッファ (GRB 3バイト/px、WS.PUTで書込み)
+#define WS_BUFFER_BYTES 8192  // 専用バッファサイズ (8KB)
+#define WS_BUFFER_PIXELS (WS_BUFFER_BYTES / 3) // 2730px
+static int ws_data_mode = WS_MODE_RGB888;    // ピクセル格納モード (0-3)
+static int ws_data_offset = 0;               // 読み込み開始位置 (mode0-2: 配列インデックス0-357 / mode3: バッファpx位置0-2729)
+static uint8_t ws_matrix_buf[WS_BUFFER_BYTES]; // mode3専用バッファ (GRB 3バイト/px)
+
+//WS.SETUPの設定 (WS.LEDのLED数上限・出力信号反転)。CLV実行時と起動時にリセットされる
+static int ws_setup_leds = 0;   // WS.LEDのnの上限 (0=上限なし・既定、WS.SETUPで設定)
+static int ws_setup_invert = 0; // WS2812出力信号の反転 (1=完全反転・アイドルもHi。WS.LED 0以外に適用)
+
+//WS.MATRIX/WS.XY用のマトリクス設定 (論理座標→ピクセル番号の変換に使用)
+//flags: bit0=ジグザグ配線 (行ごとに折り返し)、bit1=左右反転(flipX)、bit2=上下反転(flipY)
+#define WS_MATRIX_FLAG_ZIGZAG 1
+#define WS_MATRIX_FLAG_FLIPX  2
+#define WS_MATRIX_FLAG_FLIPY  4
+static int ws_matrix_w = 8;            // 横ピクセル数
+static int ws_matrix_h = 8;            // 縦ピクセル数
+static int ws_matrix_flags = WS_MATRIX_FLAG_ZIGZAG; // 既定は8x8ジグザグ
+
+//WS.MODE/WS.SETUP/バッファのリセット (CLV実行時と起動時にbasic_clearVarsから呼ばれる)
+static void ws_data_reset() {
+	ws_data_mode = WS_MODE_RGB888;
+	ws_data_offset = 0;
+	ws_setup_leds = 0;
+	ws_setup_invert = 0;
+	ws_matrix_w = 8;
+	ws_matrix_h = 8;
+	ws_matrix_flags = WS_MATRIX_FLAG_ZIGZAG;
+	memset(ws_matrix_buf, 0, sizeof ws_matrix_buf);
+}
 
 // util -----------------------------------------------------
 
@@ -431,6 +472,46 @@ S_INLINE void command_sh_mlsp();
 S_INLINE void command_iot_out();
 #endif
 S_INLINE void command_ws_out();
+//===== NEO.*/WS.*/NEOSCROLL.*/PCA9685.*/DISTANCE (IchigoJam-RP2040Zero-NTSCから移植) =====
+S_INLINE void command_ws_mode(); // WS.MODE mode{,offset} (WS2812ピクセル格納モード)
+S_INLINE void command_ws_put(); // WS.PUT idx,R,G,B (専用バッファへ1px書込み)
+S_INLINE void command_ws_matrix(); // WS.MATRIX w,h{,flags} (マトリクス寸法・配線設定)
+S_INLINE void command_ws_xy(); // WS.XY x,y,R,G,B (座標で1px書込み)
+S_INLINE void command_ws_setup(); // WS.SETUP n{,offset}{,invert} (WS.LEDのLED数上限・オフセット・信号反転)
+S_INLINE int func_rgb(); // RGB(r,g,b) 関数 (RGB332値を返す)
+S_INLINE int func_distance(); // DISTANCE(trig_out,echo_in) 関数 (HC-SR04超音波距離cm、応答なし=-1)
+S_INLINE void command_neo_setup(); // NEO.SETUP port{,nb_led}
+S_INLINE void command_neo_strip(); // NEO.STRIP s,e,R,G,B{,disable} / s,e,COLOR{,disable}
+S_INLINE void command_neo_pixel(); // NEO.PIXEL pos,R,G,B{,disable} / pos,COLOR{,disable}
+S_INLINE void command_neo_rotate(int right); // NEO.ROTATELEFT/ROTATERIGHT n{,s,e,disable}
+S_INLINE void command_neo_shift(int right); // NEO.SHIFTLEFT/SHIFTRIGHT n{,s,e,disable}
+S_INLINE void command_neo_refresh(); // NEO.REFRESH
+S_INLINE int func_neo_rgb(); // NEO.RGB(r,g,b) → RGB555
+S_INLINE int func_neo_getpixel(); // NEO.GETPIXEL(pos) → RGB555
+S_INLINE int func_neo_dim(); // NEO.DIM(COLOR,gain)
+S_INLINE int func_neo_lighten(); // NEO.LIGHTEN(COLOR,gain)
+S_INLINE int func_neo_darken(); // NEO.DARKEN(COLOR,gain)
+S_INLINE int func_neo_linearblend(); // NEO.LINEARBLEND(C1,C2,p)
+S_INLINE int func_neo_bilinearblend(); // NEO.BILINEARBLEND(UL,UR,LL,LR,x,y)
+S_INLINE void command_ns_setup(); // NEOSCROLL.SETUP devices,lines,port{,layout}{,w,h}{,flip}
+S_INLINE void command_ns_delete(); // NEOSCROLL.DELETE
+S_INLINE void command_ns_fill(); // NEOSCROLL.FILL COLOR{,x,y,w,h}
+S_INLINE void command_ns_textpos(); // NEOSCROLL.TEXT.POS x,y
+S_INLINE void command_ns_textfont(); // NEOSCROLL.TEXT.FONT n
+S_INLINE void command_ns_textbright(); // NEOSCROLL.TEXT.BRIGHTNESS b
+S_INLINE void command_ns_bright(); // NEOSCROLL.BRIGHTNESS b
+S_INLINE void command_ns_print(); // NEOSCROLL.PRINT "text"{,"colors"}
+S_INLINE void command_ns_show(); // NEOSCROLL.SHOW x,y
+S_INLINE void command_ns_limits(); // NEOSCROLL.LIMITS x1{,x2}{,y1}{,y2}
+S_INLINE void command_ns_sync(); // NEOSCROLL.SYNC
+S_INLINE void command_ns_mode(); // NEOSCROLL.MODE m
+S_INLINE void command_ns_scroll(int oscillate); // NEOSCROLL.SCROLL/OSCILLATE (コマンド形式)
+S_INLINE int func_ns_scroll(int oscillate); // NEOSCROLL.SCROLL/OSCILLATE (関数形式: 周期完了で1)
+S_INLINE int func_ns_x(); // NEOSCROLL.X() → 現在のスクロールX位置
+S_INLINE int func_ns_y(); // NEOSCROLL.Y() → 現在のスクロールY位置
+S_INLINE void command_pca9685_setup(); // PCA9685.SETUP address (I2Cアドレス 7bit 0x40-0x7F)
+S_INLINE void command_pca9685_setfreq(); // PCA9685.SETFREQ freq (PWM周波数 24-1526Hz)
+S_INLINE void command_pca9685_pwm(); // PCA9685.PWM pin,value (pin 0-15、value 0-4095)
 S_INLINE void command_ir_in(); // NEC赤外線受信 IR.IN port,[n] (4K版、GivetakeJam_P準拠)
 S_INLINE void command_ir_out(); // NEC赤外線送信 IR.OUT port,data[,repeat] / IR.OUT port,[n][,repeat]
 static int ir_port_to_gpio(int port); // BASICのINポート番号→GPIO番号 (io.hで定義)
@@ -481,6 +562,7 @@ static int16 token_expression5();
 static void basic_clearVars() {
 	memclear((uint8*)var, (IJB_SIZEOF_ARRAY + IJB_SIZEOF_VAR) * 2);
 	memclear((uint8*)var2, (IJB_SIZEOF_ARRAY_MAX - IJB_SIZEOF_ARRAY) * 2); // 拡張配列変数 [102]-[357] もクリア (4K版)
+	ws_data_reset(); // WS.MODE/WS.SETUP/マトリクスバッファのリセット (NEO.*/WS.*用)
 }
 S_INLINE void basic_init() {
 	basic_clearVars();
@@ -654,6 +736,36 @@ int basic_execute(char* commandline) {
 #endif
 			//case TOKEN_WS_OUT:	command_ws_out();							break;
 			case TOKEN_WS_LED:	command_ws_out();							break; // WS.LED port,n[,repeat] ポート選択式 (4K版)
+			case TOKEN_WS_MODE:	command_ws_mode();							break; // WS.MODE mode{,offset} (WS2812 NeoMatrix)
+			case TOKEN_WS_PUT:	command_ws_put();							break; // WS.PUT idx,R,G,B (専用バッファへ1px書込み)
+			case TOKEN_WS_MATRIX:	command_ws_matrix();						break; // WS.MATRIX w,h{,flags} (マトリクス寸法・配線設定)
+			case TOKEN_WS_XY:	command_ws_xy();							break; // WS.XY x,y,R,G,B (座標で1px書込み)
+			case TOKEN_WS_SETUP: command_ws_setup();						break; // WS.SETUP n{,offset}{,invert} (WS2812送信設定)
+			case TOKEN_NEO_SETUP: command_neo_setup();						break; // NEO.SETUP port{,nb_led} (Annex互換WS2812)
+			case TOKEN_NEO_STRIP: command_neo_strip();						break; // NEO.STRIP s,e,R,G,B{,disable} / s,e,COLOR{,disable}
+			case TOKEN_NEO_PIXEL: command_neo_pixel();						break; // NEO.PIXEL pos,R,G,B{,disable} / pos,COLOR{,disable}
+			case TOKEN_NEO_ROTATELEFT: command_neo_rotate(0);				break; // NEO.ROTATELEFT n{,s,e,disable}
+			case TOKEN_NEO_ROTATERIGHT: command_neo_rotate(1);				break; // NEO.ROTATERIGHT n{,s,e,disable}
+			case TOKEN_NEO_SHIFTLEFT: command_neo_shift(0);					break; // NEO.SHIFTLEFT n{,s,e,disable}
+			case TOKEN_NEO_SHIFTRIGHT: command_neo_shift(1);				break; // NEO.SHIFTRIGHT n{,s,e,disable}
+			case TOKEN_NEO_REFRESH: command_neo_refresh();					break; // NEO.REFRESH (バッファ送信)
+			case TOKEN_NS_SETUP: command_ns_setup();						break; // NEOSCROLL.SETUP devices,lines,port{,layout}{,w,h}{,flip}
+			case TOKEN_NS_DELETE: command_ns_delete();						break; // NEOSCROLL.DELETE
+			case TOKEN_NS_FILL: command_ns_fill();							break; // NEOSCROLL.FILL COLOR{,x,y,w,h}
+			case TOKEN_NS_TEXTPOS: command_ns_textpos();					break; // NEOSCROLL.TEXT.POS x,y
+			case TOKEN_NS_TEXTFONT: command_ns_textfont();					break; // NEOSCROLL.TEXT.FONT n
+			case TOKEN_NS_TEXTBRIGHT: command_ns_textbright();				break; // NEOSCROLL.TEXT.BRIGHTNESS b
+			case TOKEN_NS_BRIGHT: command_ns_bright();						break; // NEOSCROLL.BRIGHTNESS b
+			case TOKEN_NS_PRINT: command_ns_print();						break; // NEOSCROLL.PRINT "text"{,"colors"}
+			case TOKEN_NS_SHOW: command_ns_show();							break; // NEOSCROLL.SHOW x,y
+			case TOKEN_NS_LIMITS: command_ns_limits();						break; // NEOSCROLL.LIMITS x1{,x2}{,y1}{,y2}
+			case TOKEN_NS_SYNC: command_ns_sync();							break; // NEOSCROLL.SYNC
+			case TOKEN_NS_MODE: command_ns_mode();							break; // NEOSCROLL.MODE m
+			case TOKEN_PCA9685_SETUP: command_pca9685_setup();				break; // PCA9685.SETUP address (I2C 16ch PWM)
+			case TOKEN_PCA9685_SETFREQ: command_pca9685_setfreq();			break; // PCA9685.SETFREQ freq
+			case TOKEN_PCA9685_PWM: command_pca9685_pwm();					break; // PCA9685.PWM pin,value
+			case TOKEN_NSCROLL_SCROLL: command_ns_scroll(0);				break; // NEOSCROLL.SCROLL (コマンド兼関数)
+			case TOKEN_NSCROLL_OSCILLATE: command_ns_scroll(1);				break; // NEOSCROLL.OSCILLATE (コマンド兼関数)
 			case TOKEN_IR_IN:	command_ir_in();							break; // 4K版 (GivetakeJam_P準拠)
 			case TOKEN_IR_OUT:	command_ir_out();							break; // NEC赤外線送信: IR.OUT port,data[,repeat] / IR.OUT port,[n][,repeat]
 			case TOKEN_ENV_IN:	command_env_in();							break; // 4K版 (GivetakeJam_P準拠)
@@ -1325,6 +1437,33 @@ static int16 token_expression5() {
 			return var[t.value];
 		case TOKEN_ARRAY:
 			return *basic_getArrayPtr(token_getArrayIndex()); // 拡張配列変数対応 (4K版)
+		case TOKEN_DISTANCE:
+			return func_distance();
+		case TOKEN_RGB: {
+			return func_rgb(); // RGB(r,g,b) → RGB332 (WS.MODE 1/2・COLOR用)
+		}
+		case TOKEN_NEO_RGB:
+			return func_neo_rgb(); // NEO.RGB(r,g,b) → RGB555 (NEO.*/NEOSCROLL.*用)
+		case TOKEN_NEO_GETPIXEL:
+			return func_neo_getpixel(); // NEO.GETPIXEL(pos)
+		case TOKEN_NEO_DIM:
+			return func_neo_dim(); // NEO.DIM(COLOR,gain)
+		case TOKEN_NEO_LIGHTEN:
+			return func_neo_lighten(); // NEO.LIGHTEN(COLOR,gain)
+		case TOKEN_NEO_DARKEN:
+			return func_neo_darken(); // NEO.DARKEN(COLOR,gain)
+		case TOKEN_NEO_LINEARBLEND:
+			return func_neo_linearblend(); // NEO.LINEARBLEND(C1,C2,p)
+		case TOKEN_NEO_BILINEARBLEND:
+			return func_neo_bilinearblend(); // NEO.BILINEARBLEND(UL,UR,LL,LR,x,y)
+		case TOKEN_NSCROLL_SCROLL:
+			return func_ns_scroll(0); // NEOSCROLL.SCROLL (周期完了で1)
+		case TOKEN_NSCROLL_OSCILLATE:
+			return func_ns_scroll(1); // NEOSCROLL.OSCILLATE (始点復帰で1)
+		case TOKEN_NSCROLL_X:
+			return func_ns_x(); // NEOSCROLL.X()
+		case TOKEN_NSCROLL_Y:
+			return func_ns_y(); // NEOSCROLL.Y()
 		case TOKEN_EJ_FUNC: // IOTPADコマンド関数 EJ("CMD") (Pico W)
 			return func_ej();
 		case TOKEN_PAREN_B: {
@@ -4520,4 +4659,218 @@ static void command_sd(int enable) {
 }
 
 // __BASIC_H__
+
+//DISTANCE(trig_out, echo_in) — HC-SR04超音波距離センサ関数 (測定はio.hのIJB_distance)
+S_INLINE int func_distance() {
+	int n[2];
+	for (int i = 0;; i++) {
+		n[i] = token_expression();
+		IJB_ERR_CHK1(0);
+		if (i == 1)
+			break;
+		Token t; Token_get(t);
+		if (t.code != TOKEN_COMMA) {
+			command_error(ERR_SYNTAX_ERROR);
+			return 0;
+		}
+	}
+	Token t; Token_get(t);
+	if (t.code != TOKEN_PAREN_E) {
+		command_error(ERR_SYNTAX_ERROR);
+		return 0;
+	}
+	return IJB_distance(n[0], n[1]);
+}
+
+// 論理座標(x,y) → 専用バッファ内のピクセル番号 (0起点)。範囲外は-1
+// flipX/flipYを先に適用し、その後ジグザグ配線 (奇数行は列を反転) を反映する
+static int ws_xy_to_index(int x, int y) {
+	int w = ws_matrix_w, h = ws_matrix_h, f = ws_matrix_flags;
+	if (x < 0 || x >= w || y < 0 || y >= h) {
+		return -1;
+	}
+	if (f & WS_MATRIX_FLAG_FLIPX) x = w - 1 - x;
+	if (f & WS_MATRIX_FLAG_FLIPY) y = h - 1 - y;
+	int col = x;
+	if ((f & WS_MATRIX_FLAG_ZIGZAG) && (y & 1)) {
+		col = w - 1 - col;
+	}
+	return y * w + col;
+}
+
+S_INLINE void command_ws_mode() {
+	int mode = token_expression();
+	IJB_ERR_CHK();
+	int offset = token_option1(0); // 省略時0に戻る (token_endも実行される)
+	IJB_ERR_CHK();
+	if (mode < 0 || mode > 3) {
+		command_error(ERR_ILLEGAL_ARGUMENT);
+		return;
+	}
+	if (mode == 3) { // 専用バッファ: ピクセル位置
+		if (offset < 0 || offset >= WS_BUFFER_PIXELS) {
+			command_error(ERR_ILLEGAL_ARGUMENT);
+			return;
+		}
+	} else { // 配列: インデックス
+		if (offset < 0 || offset >= IJB_SIZEOF_ARRAY_MAX) {
+			command_error(ERR_ILLEGAL_ARGUMENT);
+			return;
+		}
+	}
+	ws_data_mode = mode;
+	ws_data_offset = offset;
+}
+
+S_INLINE void command_ws_setup() {
+	int n = token_expression();
+	IJB_ERR_CHK();
+	int offset = ws_data_offset;
+	int invert = ws_setup_invert;
+	int code = token_getCode();
+	if (code == TOKEN_COMMA) {
+		offset = token_expression();
+		IJB_ERR_CHK();
+		code = token_getCode();
+		if (code == TOKEN_COMMA) {
+			invert = token_expression();
+			IJB_ERR_CHK();
+		}
+	}
+	token_end();
+	IJB_ERR_CHK();
+	if (n < 0 || n > WS_BUFFER_PIXELS) {
+		command_error(ERR_ILLEGAL_ARGUMENT);
+		return;
+	}
+	if (ws_data_mode == WS_MODE_BUFFER) { // 専用バッファ: ピクセル位置 (WS.MODEと同じ条件)
+		if (offset < 0 || offset >= WS_BUFFER_PIXELS) {
+			command_error(ERR_ILLEGAL_ARGUMENT);
+			return;
+		}
+	} else { // 配列: インデックス
+		if (offset < 0 || offset >= IJB_SIZEOF_ARRAY_MAX) {
+			command_error(ERR_ILLEGAL_ARGUMENT);
+			return;
+		}
+	}
+	if (invert < 0 || invert > 1) {
+		command_error(ERR_ILLEGAL_ARGUMENT);
+		return;
+	}
+	//全検証後に一括適用 (エラー時に部分適用しない)
+	ws_setup_leds = n;
+	ws_data_offset = offset;
+	ws_setup_invert = invert;
+}
+
+S_INLINE void command_ws_put() {
+	int idx = token_expression();
+	IJB_ERR_CHK();
+	int rgb[3];
+	for (int i = 0; i < 3; i++) {
+		int code = token_getCode();
+		if (code != TOKEN_COMMA) {
+			command_error(ERR_SYNTAX_ERROR);
+			return;
+		}
+		rgb[i] = token_expression();
+		IJB_ERR_CHK();
+	}
+	token_end();
+	IJB_ERR_CHK();
+	if (idx < 0 || idx >= WS_BUFFER_PIXELS) {
+		command_error(ERR_ILLEGAL_ARGUMENT);
+		return;
+	}
+	uint8_t* p = ws_matrix_buf + (size_t)idx * 3;
+	int grb[3] = { rgb[1], rgb[0], rgb[2] }; // 引数R,G,B → バッファG,R,B
+	for (int i = 0; i < 3; i++) { // 格納順はGRB (WS.LED mode3がそのまま送信)
+		int v = grb[i];
+		if (v < 0) v = 0;
+		if (v > 255) v = 255;
+		p[i] = (uint8_t)v;
+	}
+}
+
+S_INLINE void command_ws_matrix() {
+	int w = token_expression();
+	IJB_ERR_CHK();
+	int code = token_getCode();
+	if (code != TOKEN_COMMA) {
+		command_error(ERR_SYNTAX_ERROR);
+		return;
+	}
+	int h = token_expression();
+	IJB_ERR_CHK();
+	int flags = token_option1(WS_MATRIX_FLAG_ZIGZAG); // 省略時ジグザグ (token_endも実行)
+	IJB_ERR_CHK();
+	if (w < 1 || h < 1 || w > 255 || h > 255 || (long)w * h > WS_BUFFER_PIXELS) {
+		command_error(ERR_ILLEGAL_ARGUMENT);
+		return;
+	}
+	ws_matrix_w = w;
+	ws_matrix_h = h;
+	ws_matrix_flags = flags & (WS_MATRIX_FLAG_ZIGZAG | WS_MATRIX_FLAG_FLIPX | WS_MATRIX_FLAG_FLIPY);
+	ws_data_mode = WS_MODE_BUFFER; // WS.LEDが専用バッファを直接送信する
+	ws_data_offset = 0;
+}
+
+S_INLINE void command_ws_xy() {
+	int arg[5];
+	for (int i = 0; i < 5; i++) {
+		arg[i] = token_expression();
+		IJB_ERR_CHK();
+		if (i == 4) {
+			break;
+		}
+		int code = token_getCode();
+		if (code != TOKEN_COMMA) {
+			command_error(ERR_SYNTAX_ERROR);
+			return;
+		}
+	}
+	token_end();
+	IJB_ERR_CHK();
+	int idx = ws_xy_to_index(arg[0], arg[1]);
+	if (idx < 0) {
+		return; // 範囲外はクリップ (エラーにしない)
+	}
+	int pos = ws_data_offset + idx;
+	if (pos < 0 || pos >= WS_BUFFER_PIXELS) {
+		return;
+	}
+	ws_data_mode = WS_MODE_BUFFER; // 暗黙的に専用バッファを選択 (オフセットは維持)
+	uint8_t* p = ws_matrix_buf + (size_t)pos * 3;
+	int grb[3] = { arg[3], arg[2], arg[4] }; // 引数R,G,B → バッファG,R,B
+	for (int i = 0; i < 3; i++) { // 格納順はGRB
+		int v = grb[i];
+		if (v < 0) v = 0;
+		if (v > 255) v = 255;
+		p[i] = (uint8_t)v;
+	}
+}
+
+S_INLINE int func_rgb() {
+	int n[3];
+	for (int i = 0;; i++) {
+		n[i] = token_expression();
+		IJB_ERR_CHK1(0);
+		if (i == 2)
+			break;
+		Token t; Token_get(t);
+		if (t.code != TOKEN_COMMA) {
+			command_error(ERR_SYNTAX_ERROR);
+			return 0;
+		}
+	}
+	Token t; Token_get(t);
+	if (t.code != TOKEN_PAREN_E) {
+		command_error(ERR_SYNTAX_ERROR);
+		return 0;
+	}
+	int r = n[0] & 0xFF, g = n[1] & 0xFF, b = n[2] & 0xFF;
+	return ((r >> 5) << 5) | (((g >> 5) & 7) << 2) | ((b >> 6) & 3);
+}
+
 #endif

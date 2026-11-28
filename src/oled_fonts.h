@@ -504,4 +504,14 @@ static const OLED_Char oled_font_10_20[95] = {
     {8,3,10,1,10,{0x0006,0x0007,0x0001,0x0003,0x0006,0x0004,0x0007,0x0003,0x0000,0x0000}},// 0x7E
 };
 
+// フォントテーブル配列 (NEOSCROLL.TEXT.FONT等からindex指定で参照。iotpad_oled.hより前に定義)
+#define OLED_FONT_TABLES_DEFINED
+#define OLED_FONT_COUNT 5
+static const OLED_Char* oled_font_tables[OLED_FONT_COUNT] = {
+	oled_font_5_7, oled_font_6_12, oled_font_8_13, oled_font_9_15, oled_font_10_20
+};
+static const char* oled_font_names[OLED_FONT_COUNT] = { "5x7", "6x12", "8x13", "9x15", "10x20" };
+static const uint8_t oled_font_h[OLED_FONT_COUNT] = { 7, 12, 13, 15, 20 };
+static const int8_t oled_font_yoff[OLED_FONT_COUNT] = { 0, 0, -1, 0, 0 };       // pad準拠のy補正
+
 #endif
