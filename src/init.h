@@ -16,7 +16,11 @@
 #define FRAME_BPP 2
 #define FRAME_BYTES_PER_LINE (FRAME_MAX_WIDTH * 2 / 8)
 #endif
-#define VREG_VSEL VREG_VOLTAGE_1_20
+#ifdef PICO_RP2350
+#define VREG_VSEL VREG_VOLTAGE_1_20 //RP2350: 1.20V
+#else
+#define VREG_VSEL VREG_VOLTAGE_1_15 //RP2040: 仕様上限の1.15V
+#endif
 #define SCANLINE_INIT 2
 
 //IchigoJam
@@ -435,7 +439,17 @@ void IJB_lcd(uint mode, int flip) {
     }
     _g.display_mode = mode;
     if ((uint8)mode == video_output_mode) {
-        if (mode == VIDEO_MODE_WEB) iotpad_web_ap_start(); //SWITCH 3再入力: 稼働中ならAP/URL情報を再表示
+        if (mode == VIDEO_MODE_WEB) {
+            if (!iotpad_wifi_started) { //非WiFiボード (pico/pico2): WiFiチップが無いためWEB表示は不可
+                put_str("WEB unavailable (no WiFi)\n");
+                return;
+            }
+            iotpad_web_ap_start(); //SWITCH 3再入力: 稼働中ならAP/URL情報を再表示
+        }
+        return;
+    }
+    if (mode == VIDEO_MODE_WEB && !iotpad_wifi_started) { //非WiFiボード: WEB表示は不可
+        put_str("WEB unavailable (no WiFi)\n");
         return;
     }
     video_switch_mode(mode);//TFTモードへの切替時はtft_startで新しいMADCTL (180°設定) が反映される
@@ -443,6 +457,7 @@ void IJB_lcd(uint mode, int flip) {
 
 //SWITCH (引数なし) で次に切り替えるモードを返す (DVI→NTSC→TFT→WEB→DVIの順)
 //LCDON/LCDOFFの排他でブロックされているモードはスキップする (NTSC/WEBは常に使用可能)
+//非WiFiボード (pico/pico2) ではWEBモードもスキップする
 int video_next_mode() {
     uint8_t mode = _g.display_mode;
     for (int i = 0; i < 3; i++) {
@@ -452,6 +467,9 @@ int video_next_mode() {
         }
         if (mode == VIDEO_MODE_TFT && !lcd_enabled) {
             continue;//LCDOFF中はLCD不可
+        }
+        if (mode == VIDEO_MODE_WEB && !iotpad_wifi_started) {
+            continue;//非WiFiボードはWEB不可
         }
         return mode;
     }
@@ -683,14 +701,21 @@ void hardfault_report(uint32_t* frame, uint32_t exc_lr) {
     }
 }
 //例外フレームを取得してから報告に渡す (naked: スタックフレームの位置を壊さない)
-//Cortex-M33 (RP2350): 例外フレームは割り込み発生時のアクティブスタック (MSPまたはPSP) に積まれるため、
+//例外フレームは割り込み発生時のアクティブスタック (MSPまたはPSP) に積まれるため、
 //EXC_RETURN (LR) のビット2で使用中のスタックを選択する
+//※Cortex-M0+ (pico/pico_w) はIT命令やtst即値が使えないためレジスタ比較+条件分岐で記述
+// (この記述はARMv7-MのRP2350 (pico2/pico2_w) でもそのまま動作する)
 void __attribute__((naked)) isr_hardfault(void) {
     __asm volatile (
-        "tst lr, #4\n"//EXC_RETURN bit2: 0=例外フレームはMSP、1=PSP
-        "ite eq\n"
-        "mrseq r0, msp\n"
-        "mrsne r0, psp\n"
+        "mov r0, lr\n"
+        "mov r1, #4\n"
+        "tst r0, r1\n"//EXC_RETURN bit2: 0=例外フレームはMSP、1=PSP
+        "beq 1f\n"
+        "mrs r0, psp\n"
+        "b 2f\n"
+        "1:\n"
+        "mrs r0, msp\n"
+        "2:\n"
         "mov r1, lr\n"//EXC_RETURN
         "b hardfault_report\n"
     );

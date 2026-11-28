@@ -132,6 +132,9 @@ static bool ws_builtin_led_override = false;
 //色データは配列変数[0]〜[n*3-1]から読み込む (1LEDにつき3変数、[102]-[357]の拡張領域に対応し最大119LED)
 static void __noinline ws_out(int port, int nled, int repeat) {
     if (port == 0) {
+#ifdef MILKJAM_NO_WIFI
+        return; //非WiFiボード (pico/pico2): 内蔵LED (CYW43) は無効
+#endif
         bool on = (*basic_getArrayPtr(0) | *basic_getArrayPtr(1) | *basic_getArrayPtr(2)) != 0;
         ws_builtin_led_override = on;
         cyw43_arch_lwip_begin();

@@ -1,9 +1,15 @@
 cmake_minimum_required(VERSION 3.13)
 
-#Milkjam: Raspberry Pi Pico 2 W (RP2350A + CYW43 WiFi) 対応 (IchigoJam BASICベース)
+#Milkjam: Raspberry Pi Pico / Pico W / Pico 2 / Pico 2 W (IchigoJam BASICベース)
 #※pico_sdk_import.cmakeのinclude時点でSDK初期化(ボード決定)が行われるため、必ずこれより前に置く
-#  (コマンドラインの-DPICO_BOARD=...での上書きも可能)
-set(PICO_BOARD pico2_w CACHE STRING "Board type" FORCE)
+#  既定はpico2_w。-DPICO_BOARD=pico|pico_w|pico2|pico2_w でボードを選択する (上書き可能)。
+#  非WiFiボード (pico/pico2) ではWiFi機能 (EJ WiFi系/SWITCH 3のブラウザ/WS.LED 0) は無効
+if(NOT DEFINED PICO_BOARD)
+	set(PICO_BOARD pico2_w CACHE STRING "Board type" FORCE)
+endif()
+#非WiFiボード (pico/pico2) でもCYW43コード (pico_cyw43_arch) をコンパイルする。
+#実行時はMILKJAM_NO_WIFIでcyw43_arch_initを呼ばないためWiFi機能は無効のまま
+set(PICO_CYW43_SUPPORTED 1)
 
 # initialize the SDK based on PICO_SDK_PATH
 # note: this must happen before project()
@@ -75,9 +81,15 @@ if(NOT MILKJAM_USE_HSTX)
 		DVI_MONOCHROME_TMDS=1
 	)
 endif()
+# core0スタック予約: RP2350は32KB、RP2040は16KB (複雑な式でスタック溢れしないように、IchigoJam_Pのmemmap拡大と同じ目的)
+# (RP2040はSCRATCH_Y 16KBのメモリマップ (memmap_ichigojam_rp2040.ld) を使用するためスタックは16KB)
+if(PICO_PLATFORM MATCHES "^rp2350")
+	set(MILKJAM_STACK_SIZE 0x8000)
+else()
+	set(MILKJAM_STACK_SIZE 0x4000)
+endif()
 target_compile_definitions(milkjam PRIVATE
-	# core0スタック予約を32KBに拡大 (複雑な式でスタック溢れしないように、IchigoJam_Pのmemmap拡大と同じ目的)
-	PICO_STACK_SIZE=0x8000
+	PICO_STACK_SIZE=${MILKJAM_STACK_SIZE}
 	# core1 (ビデオ出力走査線+PSG音声タイマー) のスタックは2KB明示指定
 	# (PSG音声ISRの入れ子実行分を含めて2KBで十分 — 音声込みで実績のある構成と同じ値。
 	#  PICO_CORE1_STACK_SIZEの省略時はPICO_STACK_SIZEに追随するため明示が必要)
@@ -86,10 +98,38 @@ target_compile_definitions(milkjam PRIVATE
 
 # SCRATCH_Y (core0スタック領域) を64KBに拡大 (IchigoJam_Pのmemmap_ichigojam_p.ldの意図をRP2350のメモリマップで再現)
 # RP2350 SRAM 520KB = RAM 452KB + SCRATCH_X 4KB + SCRATCH_Y 64KB
-pico_set_linker_script_var(milkjam RAM_LENGTH 0x71000)
-pico_set_linker_script_var(milkjam SCRATCH_X_ORIGIN 0x20071000)
-pico_set_linker_script_var(milkjam SCRATCH_Y_ORIGIN 0x20072000)
-pico_set_linker_script_var(milkjam SCRATCH_Y_LENGTH 0x10000)
+#※RP2040 (pico/pico_w) では memmap_ichigojam_rp2040.ld (RAM 244KB + SCRATCH_X 4KB + SCRATCH_Y 16KB、
+#  IchigoJam-RP2040Zeroと同一構成) を使用する
+if(PICO_PLATFORM MATCHES "^rp2350")
+	pico_set_linker_script_var(milkjam RAM_LENGTH 0x71000)
+	pico_set_linker_script_var(milkjam SCRATCH_X_ORIGIN 0x20071000)
+	pico_set_linker_script_var(milkjam SCRATCH_Y_ORIGIN 0x20072000)
+	pico_set_linker_script_var(milkjam SCRATCH_Y_LENGTH 0x10000)
+else()
+	pico_set_linker_script(milkjam ${CMAKE_CURRENT_LIST_DIR}/memmap_ichigojam_rp2040.ld)
+endif()
+
+# CYW43ピン/WL_GPIO定義 (Wボードのヘッダと同一値。ヘッダ側は#ifndefガード付きのため二重定義は無害)。
+# 非WiFiボード (pico/pico2) ではボードヘッダにこれらが無いためここで補う (コードがコンパイルできるようにするだけで、
+# 実行時はMILKJAM_NO_WIFIでcyw43_arch_initを呼ばないためWiFi機能は無効のまま — DVI/NTSC/BASICは通常動作)
+target_compile_definitions(milkjam PRIVATE
+	CYW43_WL_GPIO_COUNT=3
+	CYW43_WL_GPIO_LED_PIN=0
+	CYW43_WL_GPIO_SMPS_PIN=1
+	CYW43_WL_GPIO_VBUS_PIN=2
+	CYW43_USES_VSYS_PIN=1
+	CYW43_PIN_WL_DYNAMIC=0
+	CYW43_DEFAULT_PIN_WL_REG_ON=23
+	CYW43_DEFAULT_PIN_WL_DATA_OUT=24
+	CYW43_DEFAULT_PIN_WL_DATA_IN=24
+	CYW43_DEFAULT_PIN_WL_HOST_WAKE=24
+	CYW43_DEFAULT_PIN_WL_CLOCK=29
+	CYW43_DEFAULT_PIN_WL_CS=25
+)
+# 非WiFiボード (pico/pico2): WiFi機能を実行時に無効化 (MILKJAM_NO_WIFI)
+if(PICO_BOARD STREQUAL "pico" OR PICO_BOARD STREQUAL "pico2")
+	target_compile_definitions(milkjam PRIVATE MILKJAM_NO_WIFI=1)
+endif()
 
 target_link_libraries(milkjam PUBLIC
 	pico_stdlib

@@ -264,6 +264,9 @@ static void iotpad_sntp_start() {
 
 //使用時の遅延初期化 (起動時の初期化に失敗していた場合の再試行)
 static bool iotpad_wifi_ensure_init() {
+#ifdef MILKJAM_NO_WIFI
+    return false; //非WiFiボード (pico/pico2): WiFi機能は無効
+#endif
     if (iotpad_wifi_started) return true;
     if (cyw43_arch_init()) return false;
     iotpad_wifi_started = true;
@@ -273,6 +276,9 @@ static bool iotpad_wifi_ensure_init() {
 
 //非同期接続開始 (結果はtick/APSで確認)
 static void iotpad_wifi_join_async() {
+#ifdef MILKJAM_NO_WIFI
+    return; //非WiFiボード
+#endif
     cyw43_arch_enable_sta_mode();
     if (cyw43_arch_wifi_connect_async(iotpad_ssid, iotpad_pass, CYW43_AUTH_WPA2_MIXED_PSK) == 0) {
         iotpad_wifi_connect_ms = to_ms_since_boot(get_absolute_time());
@@ -307,6 +313,9 @@ static bool iotpad_wifi_connect_blocking(int timeout_ms) {
 }
 
 static void iotpad_wifi_disconnect() {
+#ifdef MILKJAM_NO_WIFI
+    return; //非WiFiボード
+#endif
     if (iotpad_wifi_started) {
         //sntp_stopはlwIP内部状態を操作するためロック必須
         cyw43_arch_lwip_begin();
@@ -326,6 +335,14 @@ static void iotpad_wifi_disconnect() {
 //  - cyw43_arch_initのファームウェアロード(~440KB、1〜2秒)はNTSC割り込みより優先度が低いため表示は維持される
 //  - 失敗時は画面に診断を表示して継続 (BASICはWiFiなしでも動作可、EJ "APC"で再試行)
 void iotpad_wifi_bootinit() {
+#ifdef MILKJAM_NO_WIFI
+    //非WiFiボード (pico/pico2): cyw43_arch_initを呼ばない (WiFiチップなし)。
+    //設定 (センサーオフセット等) のflash読み込みはI2Cセンサー用に実施する
+    iotpad_dbg_str("\r\nPW: WiFi unavailable on this board\r\n");
+    iotpad_load_settings();
+    iotpad_wifi_started = false;
+    return;
+#endif
     iotpad_load_settings();
     iotpad_dbg_str("\r\nPW: cyw43 init...\r\n");//診断: WiFi初期化開始 (UART 115200 GP0)
     if (cyw43_arch_init()) {
