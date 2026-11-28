@@ -201,9 +201,29 @@ a {
 <tr><td>SOUND 数1{,数2} / サウンド</td><td>PSGレジスタ (R0-R13) を直接操作する（AY-3-8910互換、最大3声。実行すると多声PSGモードへ移行。BEEP/単声PLAYはPWMトーンへ戻る。R0/R1=chA周波数、R2/R3=chB、R4/R5=chC、R6=エンベロープ周期、R7=ミキサ、R8-10=chA-C音量、R11-13=エンベロープ）</td><td>SOUND 8,15</td></tr>
 
 <tr class="sec"><th colspan="3">Milkjam拡張 — WS2812B LED / 赤外線</th></tr>
-<tr><td>WS.LED 数1{,数2{,数3}} / ダブリュー・エス・エル・イー・ディー</td><td>WS2812Bを光らせる（数1=ポート：0=内蔵LED (CYW43、配列[0]-[2]のいずれかが0でなければ点灯)、1-6=OUT1-6、7=LED (GP2)。数2=LED数、省略可、数3=繰り返し回数、省略可）。色データは配列の先頭から緑赤青 (GRB) の順 ([0]=G/[1]=R/[2]=B、2個目は[3]-[5]…)。PIO送信のため長いLEDテープでも表示やUSBキーボードが乱れない。最大119個 (配列[0]-[357])。SDON中は共有ピン (ポート1/3/4) への送信はブロック</td><td>[1]=40:WS.LED 1,8</td></tr>
+<tr><td>WS.LED 数1{,数2{,数3}} / ダブリュー・エス・エル・イー・ディー</td><td>WS2812Bを光らせる（数1=ポート：0=内蔵LED (CYW43、配列[0]-[2]のいずれかが0でなければ点灯)、1-6=OUT1-6、7=LED (GP2)、9-11=OUT9-11 (IN2/IN3/IN4共有)。数2=LED数、省略可、数3=繰り返し回数、省略可）。色データの格納形式はWS.MODEで切替 (0=配列GRB・既定、1=RGB332、2=RGB332x2、3=専用バッファ8KB最大2730px)。色データは配列の先頭から緑赤青 (GRB) の順 ([0]=G/[1]=R/[2]=B、2個目は[3]-[5]…)。PIO送信のため長いLEDテープでも表示やUSBキーボードが乱れない。mode0-2は最大119個 (配列[0]-[357])、mode3は2730px。SDON中は共有ピン (ポート1/3/4/10/11) への送信はブロック</td><td>[1]=40:WS.LED 1,8</td></tr>
 <tr><td>IR.IN 数1,[n] / アイアール・イン</td><td>NEC赤外線リモコン (38kHz、HX1838など) の信号をポート数1 (1-4=IN1-4) で受信し、結果を配列[n]以降7個へ入れる（[n]-[n+3]=カスタム/データの各バイト、[n+4]=リピート回数、[n+5]=エラーコード (0=成功)、[n+6]=モード）。受信待ちの間プログラムは止まる。4.7kΩプルアップ不要 (内蔵)</td><td>IR.IN 1,[100]:?[100]</td></tr>
 <tr><td>IR.OUT 数1,数2{,数3} / アイアール・アウト</td><td>NEC赤外線をポート数1 (1-6=OUT1-6) から送信する（数2=16ビットデータ：上位8bit=カスタム (アドレス) / 下位8bit=コマンド。数3=繰り返し回数、省略可）。IR.OUT 数1,[n]{,数3} でIR.INの受信結果 ([n]-[n+6]) をそのまま再送する。38kHzキャリアはPWM高速モードで生成</td><td>IR.OUT 1,#FF00</td></tr>
+
+<tr class="sec"><th colspan="3">Milkjam拡張 — WS2812 マトリクス/専用バッファ (docs/NEO_JA.md 参照)</th></tr>
+<tr><td>WS.MODE 数1{,数2} / ダブリュー・エス・モード</td><td>WS.LEDが読み込むピクセルデータの形式と開始位置を設定（数1=モード：0=配列3要素/1px G,R,B各0-255（従来互換・既定）、1=配列1要素/1px RGB332、2=配列1要素/2px RGB332、3=専用バッファ8KB (最大2730px、BASIC配列を消費しない)。数2=読み込み開始位置（mode0-2は配列[0]-[357]、mode3はバッファpx位置0-2729、省略時0）。CLV実行時と起動時にモード0/オフセット0へ戻る。モード/オフセットに応じた残りピクセル数へ自動切詰め</td><td>WS.MODE 3</td></tr>
+<tr><td>WS.PUT 数1,数2,数3,数4 / ダブリュー・エス・プット</td><td>専用バッファ (WS.MODE 3) のピクセル数1 (0-2729) へR/G/B各0-255 (数2-4) で1px書込み（範囲外の色はクランプ、idx範囲外はIllegal argument。GRB順で格納されWS.LED mode3が直接送信。CLVでクリア）</td><td>WS.PUT 0,255,0,0</td></tr>
+<tr><td>WS.MATRIX 数1,数2{,数3} / ダブリュー・エス・マトリクス</td><td>WS2812マトリクスの寸法と配線を設定（数1=横1-255、数2=縦1-255、w*hは2730px以下。数3=flags：1=ジグザグ（既定）、2=左右反転、4=上下反転。実行するとWS.MODE 3・オフセット0になる。CLVで8x8/ジグザグへ戻る）</td><td>WS.MATRIX 8,8</td></tr>
+<tr><td>WS.XY 数1,数2,数3,数4,数5 / ダブリュー・エス・エックスワイ</td><td>WS.MATRIXで設定したマトリクスの座標 (数1,数2) へR/G/B (数3-5、各0-255) で1px書込み（範囲外の座標は無視、色はクランプ。データは専用バッファへGRB順、実行すると自動的にmode 3になる）</td><td>WS.XY 0,0,255,0,0</td></tr>
+<tr><td>WS.SETUP 数1{,数2{,数3}} / ダブリュー・エス・セットアップ</td><td>WS.LEDの送信設定（数1=LED数上限0-2730 (0=上限なし・既定)、数2=WS.MODEと同じ読み込み開始位置 (省略時現状維持)、数3=1で出力信号を完全反転 (逆相ドライバ/トランジスタ経由駆動用、WS.LED 0以外に適用、省略時現状維持)。CLV実行時と起動時にデフォルトへ戻る）</td><td>WS.SETUP 64</td></tr>
+<tr><td>RGB(数1,数2,数3) / アール・ジー・ビー</td><td>R/G/B (各0-255) をRGB332値 (RRRGGGBB、0-255) へ変換して返す（上位ビット採用：255→7、128→4。WS.MODE 1/2の色データやCOLOR RGB(...) に使用。COLOR/COL引数16-255はRGB332として標準パレット16色の最近傍色に変換）</td><td>?RGB(255,0,0)</td></tr>
+
+<tr class="sec"><th colspan="3">Milkjam拡張 — NEO.* / NEOSCROLL.* (WS2812ストリップ・ドットマトリクス、docs/NEO_JA.md 参照)</th></tr>
+<tr><td>NEO.SETUP 数1{,数2} / ネオ・セットアップ</td><td>NEO.*のポートとLED数を設定（数1=WS.LEDと同じポート0-11 (既定9=OUT9・IN2共有)、数2=LED数1-2730 (省略時現状維持、初期値8)。実行すると専用バッファ (WS.MODE 3)・オフセット0になる。色はRGB555パック色）</td><td>NEO.SETUP 9,16</td></tr>
+<tr><td>NEO.PIXEL 数1,数2{,数3,数4,数5}{,数6} / ネオ・ピクセル</td><td>ストリップの位置数1へ色を設定（R,G,B個別 (0-255) / RGB555パック色 (NEO.RGB()等) / 色記号文字列 (&quot;R&quot;=赤等、先頭1文字) の3形式。数6=1で書込みのみ (NEO.REFRESHで送信)、省略時即送信）</td><td>NEO.PIXEL 0,NEO.RGB(255,0,0)</td></tr>
+<tr><td>NEO.STRIP 数1,数2,数3{,数4,数5}{,数6} / ネオ・ストリップ</td><td>範囲数1〜数2 (両端含む) へ一括設定（色指定はNEO.PIXELと同じ3形式。範囲外はIllegal argument）</td><td>NEO.STRIP 0,7,&quot;R&quot;</td></tr>
+<tr><td>NEO.ROTATELEFT 数1{,数2,数3{,数4}} / ネオ・ローテートレフト</td><td>範囲 [数2,数3] (省略時全体) の内容を数1個 先頭方向へ回転（端の画素は反対側へ周回。NEO.ROTATERIGHT は終端方向。数4=1で書込みのみ）</td><td>NEO.ROTATELEFT 1</td></tr>
+<tr><td>NEO.SHIFTLEFT 数1{,数2,数3{,数4}} / ネオ・シフトレフト</td><td>範囲 [数2,数3] (省略時全体) の内容を数1個 先頭方向へシフト（空いた画素は黒。NEO.SHIFTRIGHT は終端方向。周回する回転はNEO.ROTATE*を使用）</td><td>NEO.SHIFTLEFT 1</td></tr>
+<tr><td>NEO.REFRESH / ネオ・リフレッシュ</td><td>専用バッファの内容をNEO.SETUPのポート/LED数で送信（NEO.PIXEL等のdisable=1書込みをまとめて送信）</td><td>NEO.REFRESH</td></tr>
+<tr><td>NEO.RGB(数1,数2,数3) ほか / ネオ・アールジービー</td><td>NEO.*/NEOSCROLL.*用の色関数群（NEO.RGB: 0-255→RGB555パック色 (0-32767)、NEO.GETPIXEL(pos): 現在色、NEO.DIM(C,gain): 明るさ調整 (1/256固定小数、256=等倍)、NEO.LIGHTEN/DARKEN(C,gain): 白/黒へブレンド、NEO.LINEARBLEND(C1,C2,p): 線形補間、NEO.BILINEARBLEND(UL,UR,LL,LR,x,y): 2次元補間。gain/p/x,yは0-256）</td><td>NEO.RGB(255,128,0)</td></tr>
+<tr><td>NEOSCROLL.* / ネオスクロール</td><td>WS2812B ドットマトリクス (8x8モジュール等) へのテキスト表示・スクロール（NEOSCROLL.SETUP devices,lines,port{,layout}{,w,h}{,flip}{,mw,mh}、FILL COLOR{,x,y,w,h}、TEXT.POS x,y、TEXT.FONT n (内蔵5種)、TEXT.BRIGHTNESS b、BRIGHTNESS b、PRINT &quot;text&quot;{,&quot;colors&quot;} (色記号1文字1色)、SHOW x,y、LIMITS x1{,x2}{,y1}{,y2}、SYNC、MODE m (0=右→左 1=下→上 2=左→右 3=上→下)、SCROLL/OSCILLATE (関数形式は周回/始点復帰で1を返す)、X()/Y()、DELETE。キャンバス最大8192px）</td><td>NEOSCROLL.SETUP 1,1,9,1</td></tr>
+<tr><td>PCA9685.SETUP 数1 / PCA9685.SETFREQ 数1 / PCA9685.PWM 数1,数2</td><td>I2C接続のPCA9685 (16ch PWM/サーボドライバ) を制御（SETUP: I2Cアドレス0x40-0x7F (既定#40) で初期化、SETUP必須。SETFREQ: PWM周波数24-1526Hz (サーボは50)。PWM: チャンネル数1 (0-15) へ12bitデューティ数2 (0-4095、サーボはvalue≈パルス幅ms÷20×4096、0°=102/90°=307/180°=512)。I2CはGP4 (SDA)/GP5 (SCL)、ENV.IN・EJ・OLEDと共有。docs/PCA9685_JA.md 参照）</td><td>PCA9685.PWM 0,307</td></tr>
+<tr><td>DISTANCE(数1,数2) / ディスタンス</td><td>HC-SR04超音波距離センサで距離 (cm) を返す（数1=TRIGのOUTポート、数2=ECHOのINポート (1-11)。応答なしは-1。内部で10ms間隔3回測定の最大値。測定中は映像DMA以外の割込み停止 (誤差±1cm)。SDON中は共有ピン指定で-1。ECHOは5V出力のため分圧抵抗 (1kΩ/2kΩ) で3.3Vへ）</td><td>?DISTANCE(5,1)</td></tr>
 
 <tr class="sec"><th colspan="3">Milkjam拡張 — SDカード (FAT32、スロット200-299)</th></tr>
 <tr><td>SDON / エス・ディー・オン</td><td>SDカードを初期化してFAT32をマウントする → SD ready (FAT32, 1000kHz)。以後 SAVE/LOAD/LRUN/FILES の200-299がSDカードになる。SDと共用のピン (IN3/IN4/OUT1/OUT3/OUT4 = GP6/7/8/10/11) の I/O命令 (IN/OUT/PWM/WS.LED/IR.IN) はブロックされる</td><td>SDON</td></tr>

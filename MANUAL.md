@@ -16,7 +16,8 @@ For setup instructions, see [README.md](README.md).
 8. [OLED screen reference](#8-oled-screen-reference)
 9. [ThingsBoard integration guide](#9-thingsboard-integration-guide)
 10. [BASIC program samples](#10-basic-program-samples)
-11. [Troubleshooting](#11-troubleshooting)
+11. [WS2812 LED / NEO.* / PCA9685 / DISTANCE](#11-ws2812-led--neo--pca9685--distance)
+12. [Troubleshooting](#12-troubleshooting)
 
 ---
 
@@ -381,7 +382,44 @@ EJ "SENDTB"          -> TB Code:200
 40 GOTO 10
 ```
 
-## 11. Troubleshooting
+## 11. WS2812 LED / NEO.* / PCA9685 / DISTANCE
+
+### WS2812B LEDs (WS.LED / WS.MODE / WS.PUT / WS.MATRIX / WS.XY / WS.SETUP)
+```
+10 WS.LED 9,4          ' 4 LEDs on OUT9 (shared with IN2)
+20 LET [0],40,0,0      ' green 40, red 0, blue 0
+30 WS.LED 9,1
+```
+For 8x8 matrices: `WS.MATRIX 8,8` + `WS.XY x,y,R,G,B` + `WS.LED 9,64`.
+The pixel data format is selected with `WS.MODE` (0=array GRB / 1=RGB332 / 2=RGB332x2 / 3=8KB dedicated buffer).
+See `docs/Milkjam-BASIC-reference/WS.*.txt` and `docs/NEO_JA.md` (Japanese) for details.
+
+### NeoPixel strips (NEO.*)
+```
+10 NEO.SETUP 9,8       ' 8 LEDs on port 9
+20 NEO.PIXEL 0,NEO.RGB(255,0,0)
+30 NEO.STRIP 1,7,0,40,0
+```
+Rotate/shift: `NEO.ROTATELEFT/RIGHT`, `NEO.SHIFTLEFT/RIGHT`.
+`NEOSCROLL.*` drives text scrolling on 8x8 dot matrices.
+See `docs/NEO_JA.md` (Japanese) for details.
+
+### PCA9685 (servos / PWM)
+```
+10 PCA9685.SETUP #40
+20 PCA9685.SETFREQ 50
+30 PCA9685.PWM 0,307   ' CH0 to 90 degrees
+```
+The I2C bus (GP4=SDA/GP5=SCL) is shared with sensors and the OLED. See `docs/PCA9685_JA.md` (Japanese).
+
+### Ultrasonic distance sensor (DISTANCE)
+```
+10 D=DISTANCE(5,1)     ' TRIG=OUT5, ECHO=IN1
+20 IF D<0 ?"OUT OF RANGE" ELSE ?D;" cm"
+```
+ECHO is a 5V output — use a voltage divider (1kOhm/2kOhm) to bring it down to 3.3V.
+
+## 12. Troubleshooting
 
 | Symptom | Fix |
 |---|---|

@@ -16,3 +16,18 @@
 ・IR.OUT 追加 (NEC 赤外線送信・38kHz PWM キャリア)
 ・映像出力 3 モード (SWITCH 0=DVI 720x480p60 / 1=NTSC / 2=TFT ILI9341)
 ・WS.LED ポート 0 (内蔵 LED) 対応、PIO 駆動
+・WS2812 拡張命令追加 (IchigoJam-RP2040Zero-NTSC から移植):
+  WS.MODE (ピクセル格納モード 0-3+オフセット、mode 3 は 8KB 専用バッファ)、
+  WS.PUT (専用バッファへ 1px 書込み)、WS.MATRIX / WS.XY (8x8 等の
+  マトリクスを座標描画)、WS.SETUP (LED 数上限・オフセット・信号反転)、
+  NEO.* (NEO.SETUP/PIXEL/STRIP/ROTATELEFT/ROTATERIGHT/SHIFTLEFT/
+  SHIFTRIGHT/REFRESH、RGB555 パック色・色記号対応)、
+  NEOSCROLL.* (ドットマトリクスのテキスト表示・スクロール、
+  SETUP/FILL/TEXT.POS/TEXT.FONT/TEXT.BRIGHTNESS/BRIGHTNESS/PRINT/
+  SHOW/LIMITS/SYNC/MODE/SCROLL/OSCILLATE/X()/Y()/DELETE)、
+  NEO 色・変換関数 (NEO.RGB/GETPIXEL/DIM/LIGHTEN/DARKEN/
+  LINEARBLEND/BILINEARBLEND)、
+  RGB() 関数 (RGB332 変換、COLOR の引数にも使用可)、
+  PCA9685.* (I2C 16ch PWM/サーボ、SETUP/SETFREQ/PWM)、
+  DISTANCE() 関数 (HC-SR04 超音波距離センサ、3 回測定最大値)、
+  WS.LED ポート 9-11 (OUT9-11=IN2/IN3/IN4 共有ピン) 追加

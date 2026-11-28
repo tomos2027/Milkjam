@@ -16,7 +16,8 @@ Milkjam (IchigoJam BASIC 1.6.1 4K版ベース / Raspberry Pi Pico 2 W) の使用
 8. [OLED画面リファレンス](#8-oled画面リファレンス)
 9. [ThingsBoard連携ガイド](#9-thingsboard連携ガイド)
 10. [BASICプログラムサンプル](#10-basicプログラムサンプル)
-11. [トラブルシューティング](#11-トラブルシューティング)
+11. [WS2812 LED / NEO.* / PCA9685 / DISTANCE](#11-ws2812-led--neo--pca9685--distance)
+12. [トラブルシューティング](#12-トラブルシューティング)
 
 ---
 
@@ -392,7 +393,44 @@ EJ "SENDTB"          → TB Code:200
 40 GOTO 10
 ```
 
-## 11. トラブルシューティング
+## 11. WS2812 LED / NEO.* / PCA9685 / DISTANCE
+
+### WS2812B LED (WS.LED / WS.MODE / WS.PUT / WS.MATRIX / WS.XY / WS.SETUP)
+```
+10 WS.LED 9,4          ' OUT9 (IN2共有) に4個接続の例
+20 LET [0],40,0,0      ' 緑40 赤0 青0
+30 WS.LED 9,1
+```
+8x8 マトリクスは `WS.MATRIX 8,8` + `WS.XY x,y,R,G,B` + `WS.LED 9,64`。
+色データの格納形式は `WS.MODE` で切替 (0=配列GRB/1=RGB332/2=RGB332x2/3=専用バッファ8KB)。
+詳細は `docs/Milkjam-BASIC-reference/WS.*.txt` と `docs/NEO_JA.md`。
+
+### NeoPixel ストリップ (NEO.*)
+```
+10 NEO.SETUP 9,8       ' ポート9に8個
+20 NEO.PIXEL 0,NEO.RGB(255,0,0)
+30 NEO.STRIP 1,7,0,40,0
+```
+回転/シフトは `NEO.ROTATELEFT/RIGHT`、`NEO.SHIFTLEFT/RIGHT`。
+NEOSCROLL.* で 8x8 ドットマトリクスのテキストスクロールが可能。
+詳細は `docs/NEO_JA.md`。
+
+### PCA9685 (サーボ/PWM)
+```
+10 PCA9685.SETUP #40
+20 PCA9685.SETFREQ 50
+30 PCA9685.PWM 0,307   ' CH0 を 90°へ
+```
+I2C バス (GP4=SDA/GP5=SCL) はセンサー・OLEDと共有。詳細は `docs/PCA9685_JA.md`。
+
+### 超音波距離センサ (DISTANCE)
+```
+10 D=DISTANCE(5,1)     ' TRIG=OUT5、ECHO=IN1
+20 IF D<0 ?"OUT OF RANGE" ELSE ?D;" cm"
+```
+ECHO は 5V 出力のため分圧抵抗 (1kΩ/2kΩ) で 3.3V に下げて下さい。
+
+## 12. トラブルシューティング
 
 | 症状 | 対処 |
 |---|---|
