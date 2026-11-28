@@ -1,5 +1,7 @@
 # NEO.* / NEOSCROLL.* 詳細マニュアル
 
+[English](../README.md) | [日本語](../README_JA.md) | [Manual (EN)](../MANUAL.md) | [マニュアル (JA)](../MANUAL_JA.md) | [リファレンス](README.md)
+
 Raspberry Pi Pico 2 W版 IchigoJam (Milkjam) の
 NeoPixel (WS2812B) 制御コマンド群 **NEO.\*** / **NEOSCROLL.\*** の詳細リファレンスです。
 [Annex WiFi Basic](https://github.com/cicciocb/annex-wifi-basic) 互換の文法に準拠していますが、
@@ -543,7 +545,7 @@ NEOSCROLL.Y()
 ### 6.1 ストリップ: 色グラデーション+回転
 
 ```bas
-10 NEO.SETUP 7,16
+10 NEO.SETUP 9,16
 20 FOR I=0 TO 15
 30   NEO.PIXEL I,NEO.LINEARBLEND(NEO.RGB(255,0,0),NEO.RGB(0,0,255),I*17),1
 40 NEXT

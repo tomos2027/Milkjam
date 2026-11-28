@@ -190,7 +190,7 @@ a {
 <tr><td>SWITCH {数1{,数2}} / スイッチ</td><td>画面出力を切り替える（数1：0=DVI (HDMI) 720x480p60、1=NTSCコンポジット (GP3)、2=TFT液晶 ILI9341 (GP12-16、HDMIピンと排他)。省略で次のモードへトグル）。数2はTFTモードの回転（1で180°回転、0で戻す）。モードと回転設定はflashに保存され次回起動時も維持。NTSCモードはCPUが157.5MHz駆動のため実行速度は遅くなる。LCDON/LCDOFFで排他ブロック中のモードは切り替えられない</td><td>SWITCH 0</td></tr>
 <tr><td>LCDON / エル・シー・ディー・オン</td><td>TFT液晶を有効化してLCDモード (SWITCH 2) へ切り替える。以後 SWITCH 0 (HDMI) への切替はブロックされる（GP12-16をHDMIと共用するための排他制御。設定はflashに保存）</td><td>LCDON</td></tr>
 <tr><td>LCDOFF / エル・シー・ディー・オフ</td><td>TFT液晶を無効化する（LCDモード中はHDMI (DVI) へ切り替わる）。以後 SWITCH 2 (LCD) への切替はブロックされる。NTSC (GP3) は常に切り替え可能</td><td>LCDOFF</td></tr>
-<tr><td>COLOR 数1{,数2{,数3}} / カラー</td><td>文字色を設定する（数1=前景色、数2=背景色、数3=周辺色、各0-15。COLも同じ）。NTSC/WEBモード (VIDEO 9/10) で表示に反映され、HDMI/TFTでは値の保持のみ</td><td>COLOR 4,1</td></tr>
+<tr><td>COLOR 数1{,数2{,数3}} / カラー</td><td>文字色を設定する（数1=前景色、数2=背景色、数3=周辺色。0-15=パレット番号、16-255=RGB332値 (RGB()の戻り値) として標準パレット16色の最近傍色に変換。COLも同じ）。NTSC/WEBモード (VIDEO 9/10) で表示に反映され、HDMI/TFTでは値の保持のみ</td><td>COLOR 4,1</td></tr>
 <tr><td>COL 数1{,数2{,数3}} / カラー</td><td>COLORの省略形</td><td>COL 4,1</td></tr>
 <tr><td>PAL 数1,数2 / パレット</td><td>パレットを設定する（数1=色番号0-15、数2=RGB332値0-255）。PAL 数1,赤,緑,青 (各0-255) の指定も可。PAL RESET で既定パレットへ戻す（NTSCモード専用）</td><td>PAL 1,#FF</td></tr>
 <tr><td>PAL(数) / パレット</td><td>色番号数のRGB332値を返す（NTSCモード専用）</td><td>?PAL(1)</td></tr>
@@ -271,9 +271,9 @@ PAD.IN [100] … センサー値一括取得 ([100]=温度0.1℃、[101]=湿度0
 <tr><td>OUT6</td><td>GP21</td><td></td></tr>
 <tr><td>LED</td><td>GP2</td><td>基板LED (WS.LED ポート7)</td></tr>
 <tr><td>IN1</td><td>GP27</td><td>ADC1 / DS18B20 (EJ "DS18B20",1 で切替)</td></tr>
-<tr><td>IN2</td><td>GP26</td><td>ADC0</td></tr>
-<tr><td>IN3</td><td>GP6</td><td>SD CS (SDON中はブロック)</td></tr>
-<tr><td>IN4</td><td>GP7</td><td>SDカード検出 (SDON中はブロック)</td></tr>
+<tr><td>IN2</td><td>GP26</td><td>ADC0 (WS.LED ポート9)</td></tr>
+<tr><td>IN3</td><td>GP6</td><td>SD CS (SDON中はブロック) (WS.LED ポート10)</td></tr>
+<tr><td>IN4</td><td>GP7</td><td>SDカード検出 (SDON中はブロック) (WS.LED ポート11)</td></tr>
 <tr><td>BTN</td><td>GP28</td><td>ADC2 (ANA(0))</td></tr>
 <tr><td>内蔵LED</td><td>CYW43 WL_GPIO0</td><td>WS.LED ポート0 / WiFi状態表示と兼用</td></tr>
 <tr><td>サウンド</td><td>GP20</td><td>圧電サウンダー (SOUND-GND)</td></tr>

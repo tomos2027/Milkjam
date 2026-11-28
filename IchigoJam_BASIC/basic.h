@@ -3557,10 +3557,16 @@ S_INLINE void command_color() {
 		IJB_ERR_CHK();
 	}
 	token_end();
-	if (color[0] < 0 || color[0] > 15 || color[1] > 15 || color[2] > 15) {
+	//引数は0-255を許容: 0-15=パレット番号 (従来互換)、16-255=RGB332値
+	//(RGB(r,g,b)の戻り値) として標準パレット16色の最近傍色へ変換する
+	//(既定パレットは純色+半輝度のRGB332構成のため COLOR RGB(255,0,0) → 赤 に一致)
+	if (color[0] < 0 || color[0] > 255 || color[1] > 255 || color[2] > 255) {
 		command_error(ERR_INDEX_OUT_OF_RANGE);
 		return;
 	}
+	if (color[0] > 15) color[0] = screen_nearest_palette(color[0]);
+	if (color[1] > 15) color[1] = screen_nearest_palette(color[1]);
+	if (color[2] > 15) color[2] = screen_nearest_palette(color[2]);
 	screen_set_color(color[0], color[1], color[2]);
 }
 

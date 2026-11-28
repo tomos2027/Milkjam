@@ -10,7 +10,7 @@ WS.MATRIX <w>,<h>{,<flags>}
 [ 例 ]
 10 WS.MATRIX 8,8
 20 WS.XY 0,0,255,0,0
-30 WS.LED 7,64
+30 WS.LED 9,64
 
 [ 解説 ]
 WS.XY で x,y 座標を指定して描画するための

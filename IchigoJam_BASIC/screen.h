@@ -371,6 +371,24 @@ void screen_reset_palette(void) {
 		ntsc_set_color_rgb((uint16_t)i, r, g, b);
 	}
 }
+//RGB332値 (COLOR引数16-255、RGB()の戻り値) に最も近い標準パレット番号 (0-15) を返す
+//(重み付き距離: 色差成分を強めに評価。-NTSCと同一の実装)
+int screen_nearest_palette(int rgb332) {
+	int r = (rgb332 >> 5) & 7, g = (rgb332 >> 2) & 7, b = rgb332 & 3;
+	int best = 0, bestd = 0x7fffffff;
+	for (int i = 0; i < 16; i++) {
+		int v = screen_pal[i];
+		int dr = (int)((v >> 5) & 7) - r;
+		int dg = (int)((v >> 2) & 7) - g;
+		int db = (int)(v & 3) - b;
+		if (dr < 0) dr = -dr;
+		if (dg < 0) dg = -dg;
+		if (db < 0) db = -db;
+		int d = dr * 36 + dg * 36 + db * 85;
+		if (d < bestd) { bestd = d; best = i; }
+	}
+	return best;
+}
 int screen_get_attr(int x, int y) {
 	if (x < 0 || x >= SCREEN_W || y < 0 || y >= SCREEN_H) return 0;
 	return screen_attr[y * SCREEN_W + x];

@@ -49,9 +49,14 @@ NTSC モードでのみ動作するコマンドは
 - `ENV.IN` 環境センサー (AHT20+BMP280、4K 版拡張)
 - `PLAY` 3 声同時演奏 (AY-3-8910 互換 PSG・MSX 互換 MML)
 - `SOUND` PSG レジスタ (R0-R13) 直接操作
-- `SWITCH` 0=DVI / 1=NTSC / 2=TFT (TFT は 180° 回転指定可)
+- `SWITCH` 0=DVI / 1=NTSC / 2=TFT (TFT は 180° 回転指定可) / 3=WEB (WiFi AP+ブラウザ)
 - `VIDEO` 9 (32x24 16 色) / 10 (42x27 16 色)
-- `WS.LED` ポート選択式 (0=内蔵 LED・1-6=OUT1-6・7=LED)
+- `WS.LED` ポート選択式 (0=内蔵 LED・1-6=OUT1-6・7=LED・9-11=OUT9-11)
+- `WS.MODE` / `WS.PUT` / `WS.MATRIX` / `WS.XY` / `WS.SETUP` WS2812 マトリクス・専用バッファ
+- `NEO.*` / `NEOSCROLL.*` WS2812 ストリップ・ドットマトリクス (docs/NEO_JA.md 参照)
+- `RGB()` RGB332 変換 (COLOR 引数にも使用可)
+- `PCA9685.*` I2C 16ch PWM/サーボ (docs/PCA9685_JA.md 参照)
+- `DISTANCE()` HC-SR04 超音波距離センサ
 - `PWM` 高速モード (負の周期で 1/48 マイクロ秒単位)
 
 ### 注意

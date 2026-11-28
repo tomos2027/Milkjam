@@ -12,7 +12,7 @@ WS.XY <x>,<y>,<R>,<G>,<B>
 10 WS.MATRIX 8,8
 20 WS.XY 0,0,255,0,0
 30 WS.XY 7,7,0,0,255
-40 WS.LED 7,64
+40 WS.LED 9,64
 
 [ 解説 ]
 WS.MATRIX で設定した寸法に従い、画面上の

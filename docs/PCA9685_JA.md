@@ -1,5 +1,7 @@
 # PCA9685 詳細マニュアル (PCA9685.SETUP / SETFREQ / PWM)
 
+[English](../README.md) | [日本語](../README_JA.md) | [Manual (EN)](../MANUAL.md) | [マニュアル (JA)](../MANUAL_JA.md) | [リファレンス](README.md)
+
 Raspberry Pi Pico 2 W版 IchigoJam (Milkjam) の
 **PCA9685** (NXP製 I2C 16チャンネルPWM/サーボドライバ) 制御コマンドの
 詳細リファレンスです。

@@ -33,7 +33,7 @@ BME280 (温度/湿度/気圧) / BH1750 (照度) / LTR390 (照度2/UV) / VL53L0X 
 - `SWITCH 2,1` でTFTを180°回転。モードと回転設定はflashに保存され、次回起動時にそのモードで起動する
 - **WEB表示モード** (`SWITCH 3`): NTSC出力をローカル表示に継続しつつ、本体がWiFi AP (既定SSID `Milkjam-xxxx`/pass `12345678`、`EJ "SETAPSSID"`/`EJ "SETAPPASS"`で変更可) になって `http://192.168.4.1` で**NTSCと同じ画面をブラウザに表示**し、**キー入力もブラウザから**受け付ける。WebSocketで20fpsの行差分転送のためRUN中のアニメーションもライブ表示、白黒/拡大 (VIDEO 1-4) とカラー (VIDEO 9/10の`COLOR`/`PAL`/`ATTR`) をNTSCと同じ見た目で再現。`SWITCH 0-2`へ戻すとAP停止→保存済みSSIDがあれば家のWiFiへ自動再接続 (AP中はThingsBoard/NTP停止、詳細はMANUAL_JA.md 3章)
 - HDMI出力はRP2350の**HSTXペリフェラルを直接駆動**する (`src/hstx_dvi.h`、4bppグレースケール・白94%)。PicoDVI (PIO) を使う従来実装はフォールバックとして残してあり、`cmake -DMILKJAM_USE_HSTX=0` でビルドできる (2bpp・白75%)
-- **NTSC出力は独自実装ライブラリ ntscv** (`src/video/`、クリーンルーム実装、`docs/ntsc_video_spec.md` 参照)。PWM+DMA 4チャネルリングで割込み禁止に強く、**カラー表示**に対応 (下記COLOR/VIDEO 9/10)
+- **NTSC出力は独自実装ライブラリ ntscv** (`src/video/`、クリーンルーム実装、`docs/ntsc_video_spec.md` 参照)。**525ライン真インターレース (60.0716Hz)** で液晶TVのボブ反転を抑制、PWM+DMA 4チャネルリングで割込み禁止に強く、**カラー表示**に対応 (下記COLOR/VIDEO 9/10)
 - **PSG多声サウンド** (AY-3-8910エミュ): core1の専用タイマーで駆動し映像と分離しているため、全表示モードでクリアな音が出る
   - `PLAY "MML1","MML2","MML3"` — 最大3声の同時演奏 (MSX互換MML、`V`音量コマンド対応)
   - `SOUND reg,val` — PSGレジスタ (R0-R13) 直接操作
@@ -43,7 +43,9 @@ BME280 (温度/湿度/気圧) / BH1750 (照度) / LTR390 (照度2/UV) / VL53L0X 
   - `LCDON` — LCDを有効化してLCDモードへ切替。以後 `SWITCH 0` (HDMI) はブロック (メッセージ表示のみ)
   - `LCDOFF` — LCDを無効化 (LCDモード中ならHDMIへ切替)。以後 `SWITCH 2` (LCD) はブロック
   - NTSC (GP3) は排他ピンではないため常に切替可能。排他状態はflashに保存
-- **WS.LED** (WS2812B): ポート0-7 (0=**内蔵LED (CYW43)**、1-6=OUT1-6、7=LED/GP2)。**PIO送信**のため長いLEDテープでも表示やUSBキーボードが乱れない。SDON中は共有ピン (ポート1/3/4) の送信をブロック。`WS.LED 0,n` はPico 2 Wの内蔵LEDを点灯/消灯 (単色のため配列[0]-[2]のいずれかが0でなければ点灯)
+- **WS.LED** (WS2812B): ポート0-7と9-11 (0=**内蔵LED (CYW43)**、1-6=OUT1-6、7=LED/GP2、9-11=OUT9-11/IN2-4共有)。**PIO送信**のため長いLEDテープでも表示やUSBキーボードが乱れない。SDON中は共有ピン (ポート1/3/4/10/11) の送信をブロック。`WS.LED 0,n` はPico 2 Wの内蔵LEDを点灯/消灯 (単色のため配列[0]-[2]のいずれかが0でなければ点灯)
+- **WS2812拡張命令群** (IchigoJam-RP2040Zero-NTSCから移植): `WS.MODE` (色データ形式0-3+オフセット、mode3=8KB専用バッファ最大2730px)、`WS.PUT`/`WS.MATRIX`/`WS.XY` (8x8等のマトリクス座標描画)、`WS.SETUP` (LED数上限・信号反転)、`NEO.*` (ストリップ制御、RGB555パック色・色記号)、`NEOSCROLL.*` (ドットマトリクスのテキストスクロール)、`RGB()` (RGB332変換)。詳細は `docs/NEO_JA.md`
+- **PCA9685 / DISTANCE**: `PCA9685.SETUP/SETFREQ/PWM` (I2C 16ch PWM/サーボ、`docs/PCA9685_JA.md`)、`DISTANCE(trig,echo)` (HC-SR04超音波距離cm)
 
 ### SDカード (`SDON` / `SDOFF`、スロット200-299)
 - `SDON` — SDカードを初期化 (FAT32)。共有ピン (IN3/IN4/OUT1/OUT3/OUT4) のI/O命令はブロックされる

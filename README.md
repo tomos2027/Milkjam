@@ -36,7 +36,9 @@ BME280 (temp/humidity/pressure) / BH1750 (lux) / LTR390 (lux2/UV) / VL53L0X (dis
   - `LCDON` — enable the LCD and switch to LCD mode. `SWITCH 0` (HDMI) is blocked afterwards (message only)
   - `LCDOFF` — disable the LCD (switches to HDMI if in LCD mode). `SWITCH 2` (LCD) is blocked afterwards
   - NTSC (GP3) is always switchable (not a shared pin). The lock state is saved to flash
-- **WS.LED** (WS2812B): ports 0-7 (0=**on-board LED (CYW43)**, 1-6=OUT1-6, 7=LED/GP2). **Driven by PIO**, so long LED tapes do not disturb the display or USB keyboard. Blocked on shared pins (ports 1/3/4) while SDON. `WS.LED 0,n` toggles the Pico 2 W on-board LED (single-color: lit when any of array [0]-[2] is non-zero)
+- **WS.LED** (WS2812B): ports 0-7 and 9-11 (0=**on-board LED (CYW43)**, 1-6=OUT1-6, 7=LED/GP2, 9-11=OUT9-11 shared with IN2-4). **Driven by PIO**, so long LED tapes do not disturb the display or USB keyboard. Blocked on shared pins (ports 1/3/4/10/11) while SDON. `WS.LED 0,n` toggles the Pico 2 W on-board LED (single-color: lit when any of array [0]-[2] is non-zero)
+- **WS2812 extended commands** (ported from IchigoJam-RP2040Zero-NTSC): `WS.MODE` (pixel data formats 0-3 + offset, mode 3 = 8KB dedicated buffer up to 2730px), `WS.PUT`/`WS.MATRIX`/`WS.XY` (matrix drawing by x,y), `WS.SETUP` (LED count limit / signal invert), `NEO.*` (strip control with RGB555 packed colors and color symbols), `NEOSCROLL.*` (dot-matrix text scrolling), `RGB()` (RGB332 conversion). See `docs/NEO_JA.md` (Japanese)
+- **PCA9685 / DISTANCE**: `PCA9685.SETUP/SETFREQ/PWM` (I2C 16ch PWM/servo, `docs/PCA9685_JA.md` in Japanese), `DISTANCE(trig,echo)` (HC-SR04 ultrasonic distance in cm)
 
 ### SD card (`SDON` / `SDOFF`, slots 200-299)
 - `SDON` — initialize the card (FAT32). I/O commands on the shared pins (IN3/IN4/OUT1/OUT3/OUT4) are blocked

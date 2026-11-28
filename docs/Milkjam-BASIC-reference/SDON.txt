@@ -31,7 +31,9 @@ SD カードと共有するピンは次のとおりです。
 
 SDON 中は共有ピン (IN3/IN4/OUT1/OUT3/OUT4) の
 I/O 命令 (IN・OUT・PWM・WS.LED・IR.IN・IR.OUT) が
-ブロックされます。SDOFF で解放すると I/O ピンは復帰します。
+ブロックされます (WS.LED ではポート 1/3/4/10/11、
+DISTANCE では該当ポート指定時 -1)。
+SDOFF で解放すると I/O ピンは復帰します。
 
 TFT 液晶と SPI1 を共用するため、SD 読み書き中は
 TFT の画面更新のみ一時停止します (DVI・NTSC は維持)。

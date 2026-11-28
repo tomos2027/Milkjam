@@ -11,7 +11,7 @@ WS.PUT <idx>,<R>,<G>,<B>
 10 WS.MODE 3
 20 WS.PUT 0,255,0,0
 30 WS.PUT 1,0,255,0
-40 WS.LED 7,2
+40 WS.LED 9,2
 
 [ 解説 ]
 専用バッファ (WS.MODE 3) のピクセル <idx> (0-2729) に
