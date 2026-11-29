@@ -116,6 +116,12 @@ static bool hstx_dvi_initialized = false;
 //診断: DMA完了割込みハンドラ呼出累計 (timer()が進行確認に使う)
 static volatile uint32_t hstx_irq_count = 0;
 
+//自己修復: 映像チェーン停止をtimer()が検知したら要求を立て、メインループが
+//core1を再起動してHSTXを組み立て直す (割込みコンテキストではcore1の応答待ちで
+//ブロックし得るため、実際の修復処理はスレッドコンテキストで行う)
+static volatile bool hstx_heal_requested = false;
+static uint32_t hstx_heal_last_ms = 0;
+
 //DMAチャンネル (0,1) を起動時に確保しておく
 //WiFi (CYW43) とNTSCがdma_claim_unused_channelで動的確保するため、
 //NTSCモードで起動して後からSWITCH 0するケースでもHSTX用に確保しておく必要がある
@@ -228,6 +234,10 @@ static void hstx_do_start() {
     //hstx_dma_irqはピクセル部分のみ更新する)
     memcpy(hstx_line_buf[0], hstx_vactive_line, sizeof hstx_vactive_line);
     memcpy(hstx_line_buf[1], hstx_vactive_line, sizeof hstx_vactive_line);
+    //自己修復 (core1再起動) 後の開始では旧チェーンの転送が残っている可能性があるため
+    //両チャンネルを中止してから設定し直す (通常起動では何もしないのと同じ)
+    dma_channel_abort(HSTX_DMACH_PING);
+    dma_channel_abort(HSTX_DMACH_PONG);
     dma_channel_config c;
     c = dma_channel_get_default_config(HSTX_DMACH_PING);
     channel_config_set_chain_to(&c, HSTX_DMACH_PONG);
@@ -348,6 +358,30 @@ void hstx_dvi_stop() {
 
 bool hstx_dvi_active() {
     return hstx_dvi_initialized && hstx_running;
+}
+
+//HSTX映像チェーンの自己修復 (メインループから呼ぶ。タイマー割込み内では呼ばない:
+//core1の応答待ちでブロックし得るため)
+//timer()がDMA完了割込みの停止 (hstx_irq_countの進行停止) を検知すると要求フラグを立てる。
+//ここではcore1をリセットして再起動し、DMAチェーンと音声アラームを組み立て直す。
+//SWITCHコマンドによる映像の停止/再開で画面が復帰することから、この再構築で復旧する
+bool hstx_selfheal_tick() {
+    if (!hstx_heal_requested) return false;
+    uint32_t now = to_ms_since_boot(get_absolute_time());
+    if (now - hstx_heal_last_ms < 2000) return false; //再試行クールダウン2秒
+    hstx_heal_last_ms = now;
+    hstx_heal_requested = false;
+    dbg_str("[C0] HSTX selfheal\r\n");
+    //旧core1が保持する音声アラームを解放してからcore1をリセットする
+    // (解放しないとアラーム番号が再起動のたびに漏れて4回で枯渇する)
+    psg_audio_core1_teardown();
+    multicore_reset_core1();
+    hstx_running = false;
+    //DMAチャンネル確保は起動時のまま有効なのでcore1のエントリだけをやり直す
+    hstx_dvi_initialized = true;
+    multicore_launch_core1(hstx_core1_main);
+    hstx_dvi_start();
+    return true;
 }
 
 #endif

@@ -111,6 +111,17 @@ void psg_audio_timer_reset() {
     }
 }
 
+//HSTX自己修復 (core1再起動) の前に呼ぶ: 音声アラームを解除して番号を返還する
+//(呼ばないと再起動のたびにアラーム番号が漏れて4回で枯渇する)
+void psg_audio_core1_teardown() {
+    if (psg_hw_alarm < 0) return;
+    hardware_alarm_set_callback(psg_hw_alarm, NULL);//IRQ無効化+ハンドラ解除
+    hardware_alarm_cancel(psg_hw_alarm);
+    hw_clear_bits(&timer_hw->inte, 1u << psg_hw_alarm);//割込み源も停止
+    hardware_alarm_unclaim(psg_hw_alarm);
+    psg_hw_alarm = -1;
+}
+
 void sound_init() {
     _g.psgratio = 1;
     gpio_set_function(SOUND_PIN, GPIO_FUNC_PWM);

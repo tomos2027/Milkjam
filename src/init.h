@@ -92,6 +92,10 @@ void core1_scanline_callback() {
     _g.linecnt++;
 }
 #endif
+#if !MILKJAM_USE_HSTX
+//PicoDVIフォールバックビルド (RP2040) は自己修復の対象外 (HSTX固有の監視機能のため)
+static inline void hstx_selfheal_tick() {}
+#endif
 
 //1scanline分vramの内容をframebufに反映する
 //framebufには720*240ピクセルのグレースケール色情報が入っている (HSTX: 4bpp白=0xF/黒=0x0、フォールバック: 2bpp白=0b11/黒=0b00)
@@ -632,14 +636,16 @@ bool timer(repeating_timer_t* rt) {
         } else {
             vram_to_framebuf_all(_g.cursorflg);
 #if MILKJAM_USE_HSTX
-            //診断: core1のDMA完了割込み (映像リング) が進行しているか確認する。
+            //診断+自己修復: core1のDMA完了割込み (映像リング) が進行しているか確認する。
             //チェーンが停止すると映像だけ黒のままcore0 (キー入力等) は生き続けるため、
-            //32フレームごとにIRQカウンタの進行を見て、停止検知を1回だけUART (GP0) へ出力する
+            //32フレームごとにIRQカウンタの進行を見て、停止検知をUART (GP0) へ出力しつつ
+            //自己修復要求を立てる (実際の修復はメインループのhstx_selfheal_tickが行う)
             static uint32_t hstx_diag_last_irq = 0;
             static uint8_t hstx_diag_stall_logged = 0;
             if ((frames & 31) == 0) {
                 uint32_t now = hstx_irq_count;
                 if (now == hstx_diag_last_irq) {
+                    hstx_heal_requested = true;
                     if (!hstx_diag_stall_logged) {
                         hstx_diag_stall_logged = 1;
                         iotpad_dbg_str("HSTX STALL\n");

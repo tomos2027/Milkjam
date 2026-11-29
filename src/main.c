@@ -70,6 +70,8 @@ int main() {
             iotpad_dbg_str(dbg);
         }
         web_loop_last = web_loop_now;
+        //HSTX映像チェーンの自己修復 (timer()が停止検知したときのみ動く)
+        hstx_selfheal_tick();
         //USBホストスタックをメインループでも処理する (タイマー割込み内のtuh_taskは
         //60Hzまでの呼び出しになるため、キー入力の受付が最大1フレーム遅れていた。
         //割込み禁止で直列化しタイマーISR内の呼び出しと競合しないようにする。
@@ -77,6 +79,50 @@ int main() {
         int usb_save = save_and_disable_interrupts();
         tuh_task();
         restore_interrupts(usb_save);
+        //キー入力の処理を重い定期処理 (OLED/WiFi/センサー等) の前に移動:
+        //エコーが定期処理の完了待ちで遅れる (数文字溜まって一気に表示される) のを防ぐ
+        screen_showCursor(1);
+        IJB_random(1);
+        int ch = key_getKey();
+        if (ch > 0) {
+            if (_g.uartmode_txd & 4) { // 1.2b62 UART echo back
+                uart_putc(ch); // 1.3b2
+            }
+            if (ch != ESC) {
+                _g.screen_insertmode = key_flg.insert;
+                screen_putc(ch);
+                if (video_output_mode == VIDEO_MODE_DVI && dvi_backend_active()) {
+                    //HDMI: 入力エコーを同フレームで表示する (60Hzタイマーの次の全面コピーを待つと
+                    //表示が1フレーム遅れて感じるため、カーソル行の走査線のみ即時再描画する)
+                    int row_h = FONT_SIZE << _g.screen_big;
+                    int top = MARGIN_HEIGHT + _g.cursory * row_h;
+                    if (top >= 0 && top + row_h <= FRAME_MAX_HEIGHT) {
+                        for (int sl = top; sl < top + row_h; sl++) {
+                            vram_to_framebuf_scanline(sl, _g.cursorflg);
+                        }
+                    }
+                }
+                if (ch == RETURN) {
+                    uint8* s = screen_gets();
+                    if (*s == '\'') { // 1.1b14
+                    } else if (*s != 0) {
+                        uint8 i;
+                        for (i = 0; i < N_LINEBUF; i++) {
+                            linebuf[i] = s[i];
+                            if (!s[i])
+                                break;
+                        }
+                        if (s[i]) {
+                            //					put_str("Too long line\n");
+                            put_str("Too long\n"); // 1.2b45
+                        } else {
+                            linebuf[i] = 0; // いっぱいまで入れるとバグっていた 1.2b32
+                            exec(linebuf);
+                        }
+                    }
+                }
+            }
+        }
         iotpad_wl_led_apply();//PICO2内蔵LED: timer()からのハートビート/診断希望状態を反映 (CYW43操作はメインスレッド限定)
         iotpad_wifi_tick();//Pico W: WiFi再接続・NTP開始・状態LEDの管理 (IOTPAD)
         //※async contextと同期する処理を含むためメインスレッドからのみ呼ぶ (割り込み内は禁止)
@@ -97,50 +143,6 @@ int main() {
             } else {
                 *linebuf = 1;
                 exec("LRUN");
-            }
-        }
-        screen_showCursor(1);
-        IJB_random(1);
-        int ch = key_getKey();
-        if (ch <= 0) {
-            continue;
-        }
-        if (_g.uartmode_txd & 4) { // 1.2b62 UART echo back
-            uart_putc(ch); // 1.3b2
-        }
-        if (ch == ESC) {
-            continue;
-        }
-        _g.screen_insertmode = key_flg.insert;
-        screen_putc(ch);
-        if (video_output_mode == VIDEO_MODE_DVI && dvi_backend_active()) {
-            //HDMI: 入力エコーを同フレームで表示する (60Hzタイマーの次の全面コピーを待つと
-            //表示が1フレーム遅れて感じるため、カーソル行の走査線のみ即時再描画する)
-            int row_h = FONT_SIZE << _g.screen_big;
-            int top = MARGIN_HEIGHT + _g.cursory * row_h;
-            if (top >= 0 && top + row_h <= FRAME_MAX_HEIGHT) {
-                for (int sl = top; sl < top + row_h; sl++) {
-                    vram_to_framebuf_scanline(sl, _g.cursorflg);
-                }
-            }
-        }
-        if (ch == RETURN) {
-            uint8* s = screen_gets();
-            if (*s == '\'') { // 1.1b14
-            } else if (*s != 0) {
-                uint8 i;
-                for (i = 0; i < N_LINEBUF; i++) {
-                    linebuf[i] = s[i];
-                    if (!s[i])
-                        break;
-                }
-                if (s[i]) {
-                    //					put_str("Too long line\n");
-                    put_str("Too long\n"); // 1.2b45
-                } else {
-                    linebuf[i] = 0; // いっぱいまで入れるとバグっていた 1.2b32
-                    exec(linebuf);
-                }
             }
         }
         // __wfe();
