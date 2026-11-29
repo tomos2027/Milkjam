@@ -4,8 +4,8 @@
 //RP2350 HSTXによるDVI (HDMI) 出力ドライバ (4bppグレースケール720x480p60)
 //PicoDVI (PIO) の代替実装。ピン配置はPico DVI sock準拠 (GP12-19)
 //参考: pico-examples/hstx/dvi_out_hstx_encoder
-//core1がDMA完了割込み (DMA_IRQ_0) と開始/停止処理を担当し、core0とはSIO FIFOで
-//コマンドをやり取りする (flash書込中のフリーズ対策としてPicoDVI版と同じ分離方式)
+//core1がDMA完了割込み (DMA_IRQ_0) と開始/停止処理を担当し、core0とはメモリフラグ
+//(SEV/WFE) でコマンドをやり取りする (flash書込中のフリーズ対策としてPicoDVI版と同じ分離方式)
 
 #include "hardware/dma.h"
 #include "hardware/gpio.h"
@@ -94,9 +94,14 @@ static uint32_t hstx_vactive_line[] = {
 #define HSTX_DMACH_PING 0
 #define HSTX_DMACH_PONG 1
 
-//core1へのコマンド (SIO FIFOで送信、core1は処理後にコマンド値をackとして返す)
+//core1へのコマンド (メモリフラグ+SEV/WFEで送信、core1は処理後にコマンド値をackとして返す)
+//※SIO FIFOは使わない: core1ではフラッシュ書込のロックアウト (flash_safe_execute) が
+// FIFO割込みハンドラを使用し、このハンドラはロックアウト要求以外のFIFO語を読み捨てるため、
+// 通常コマンドをFIFOで送ると破棄されてcore0が応答待ちのまま停止する
 #define HSTX_CORE_CMD_START 1
 #define HSTX_CORE_CMD_STOP 2
+static volatile uint32_t hstx_core_cmd = 0;
+static volatile uint32_t hstx_core_ack = 0;
 
 static bool hstx_dma_pong = false;
 static uint hstx_v_scanline = SCANLINE_INIT;
@@ -307,18 +312,27 @@ void hstx_core1_main() {
     irq_set_exclusive_handler(DMA_IRQ_0, hstx_dma_irq);
     irq_set_enabled(DMA_IRQ_0, true);
     psg_audio_core1_setup();//音声用の生ハードウェアアラーム+18µs常駐タイマー (core1上で動く)
-    dbg_str("[C1] fifo wait\r\n");
+    dbg_str("[C1] cmd wait\r\n");
     while (true) {
-        uint32_t cmd = multicore_fifo_pop_blocking();
-        dbg_str("[C1] cmd=");
-        dbg_hex(cmd);
-        dbg_str("\r\n");
-        if (cmd == HSTX_CORE_CMD_START) {
-            hstx_do_start();
-        } else if (cmd == HSTX_CORE_CMD_STOP) {
-            hstx_do_stop();
+        //コマンドはSIO FIFOではなくメモリフラグで受け取る (ロックアウト用FIFO割込みが
+        //通常コマンドを読み捨てるため。詳細はhstx_core_cmdの定義コメントを参照)
+        if (hstx_core_cmd) {
+            uint32_t cmd = hstx_core_cmd;
+            hstx_core_cmd = 0;
+            __dmb();
+            dbg_str("[C1] cmd=");
+            dbg_hex(cmd);
+            dbg_str("\r\n");
+            if (cmd == HSTX_CORE_CMD_START) {
+                hstx_do_start();
+            } else if (cmd == HSTX_CORE_CMD_STOP) {
+                hstx_do_stop();
+            }
+            hstx_core_ack = cmd;
+            __dmb();
+            __sev();
         }
-        multicore_fifo_push_blocking(cmd);
+        __wfe();
     }
 }
 
@@ -337,6 +351,22 @@ void hstx_dvi_prepare() {
     memset(framebuf, 0, sizeof(framebuf));
 }
 
+//core1へコマンドを送り、処理完了 (ack) を待つ (タイムアウト付き:
+//core1が応答しなくてもcore0を止めない)
+static bool hstx_send_cmd(uint32_t cmd) {
+    hstx_core_ack = 0;
+    __dmb();
+    hstx_core_cmd = cmd;
+    __dmb();
+    __sev();
+    for (int i = 0; i < 2000000; i++) {
+        if (hstx_core_ack == cmd) return true;
+        tight_loop_contents();
+    }
+    dbg_str("[C0] cmd timeout\r\n");
+    return false;
+}
+
 //映像出力開始 (core1へSTARTコマンドを送り、処理完了まで待つ)
 void hstx_dvi_start() {
     dbg_str("[C0] dvi_start enter\r\n");
@@ -344,8 +374,10 @@ void hstx_dvi_start() {
         dbg_str("[C0] dvi_start skip\r\n");
         return;
     }
-    multicore_fifo_push_blocking(HSTX_CORE_CMD_START);
-    multicore_fifo_pop_blocking();
+    if (!hstx_send_cmd(HSTX_CORE_CMD_START)) {
+        dbg_str("[C0] dvi_start fail\r\n");
+        return;
+    }
     dbg_str("[C0] dvi_start ack\r\n");
 }
 
@@ -356,8 +388,10 @@ void hstx_dvi_stop() {
         dbg_str("[C0] dvi_stop skip\r\n");
         return;
     }
-    multicore_fifo_push_blocking(HSTX_CORE_CMD_STOP);
-    multicore_fifo_pop_blocking();
+    if (!hstx_send_cmd(HSTX_CORE_CMD_STOP)) {
+        dbg_str("[C0] dvi_stop fail\r\n");
+        return;
+    }
     dbg_str("[C0] dvi_stop ack\r\n");
 }
 
@@ -393,13 +427,8 @@ bool hstx_selfheal_tick() {
     hstx_dvi_initialized = true;
     multicore_launch_core1(hstx_core1_main);
     //START (タイムアウト付き: core1が応答しなくてもcore0を止めない)
-    if (!multicore_fifo_push_timeout_us(HSTX_CORE_CMD_START, 100000)) {
+    if (!hstx_send_cmd(HSTX_CORE_CMD_START)) {
         dbg_str("[C0] selfheal start fail\r\n");
-        return false;
-    }
-    uint32_t ack;
-    if (!multicore_fifo_pop_timeout_us(100000, &ack)) {
-        dbg_str("[C0] selfheal ack fail\r\n");
         return false;
     }
     dbg_str("[C0] selfheal ok\r\n");
