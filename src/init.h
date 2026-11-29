@@ -640,19 +640,23 @@ bool timer(repeating_timer_t* rt) {
             //チェーンが停止すると映像だけ黒のままcore0 (キー入力等) は生き続けるため、
             //32フレームごとにIRQカウンタの進行を見て、停止検知をUART (GP0) へ出力しつつ
             //自己修復要求を立てる (実際の修復はメインループのhstx_selfheal_tickが行う)
+            //※「一度でも割込みが進行した後に停止した」場合のみ修復する (起動直後の
+            //  開始待ちを停止と誤検知して起動中のcore1を壊さないようにする)
             static uint32_t hstx_diag_last_irq = 0;
             static uint8_t hstx_diag_stall_logged = 0;
+            static bool hstx_diag_seen_irq = false;
             if ((frames & 31) == 0) {
                 uint32_t now = hstx_irq_count;
-                if (now == hstx_diag_last_irq) {
+                if (now != hstx_diag_last_irq) {
+                    hstx_diag_last_irq = now;
+                    hstx_diag_stall_logged = 0;
+                    hstx_diag_seen_irq = true;
+                } else if (hstx_diag_seen_irq) {
                     hstx_heal_requested = true;
                     if (!hstx_diag_stall_logged) {
                         hstx_diag_stall_logged = 1;
                         iotpad_dbg_str("HSTX STALL\n");
                     }
-                } else {
-                    hstx_diag_last_irq = now;
-                    hstx_diag_stall_logged = 0;
                 }
             }
 #endif

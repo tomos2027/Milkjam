@@ -75,8 +75,7 @@ static uint32_t hstx_vblank_line_vsync_on[] = {
     HSTX_CMD_NOP
 };
 
-//映像区間の1走査線分のコマンドリスト (9語)。hstx_line_bufの先頭に配置し、
-//続く90語のピクセルデータ (4bpp) と合わせて1回のDMA転送で供給する
+//映像区間はコマンドリスト (9語) とピクセルデータ (90語) の2回のDMA転送で1走査線分を供給する
 //TMDSコマンド (720ピクセル) が続くFIFOデータを4bppピクセルデータとして消費する
 static uint32_t hstx_vactive_line[] = {
     HSTX_CMD_RAW_REPEAT | MODE_H_FRONT_PORCH,
@@ -98,18 +97,9 @@ static uint32_t hstx_vactive_line[] = {
 #define HSTX_CORE_CMD_START 1
 #define HSTX_CORE_CMD_STOP 2
 
-//1走査線分の転送バッファ: コマンドリスト (9語) + ピクセルデータ (90語) = 99語
-//1走査線を1回のDMA転送で供給する。転送はDREQペースで走査線全体 (約31.8µs) かかるため、
-//DMA完了割込みの猶予時間は「相手チャンネルの転送残り」= 最大1走査線分になる。
-//(旧実装はコマンドリストとピクセルを別転送にしていたため、コマンドリスト転送は
-// 走査線開始から約5µsで完了し、割込みの猶予も約5µsしかなかった。core1で常駐する
-// PSG音声割込み (18µs周期) やXIPキャッシュミス等でハンドラが遅延するとチェーンが
-// 古いバッファで再始動して完了数が1ずれ、以後コマンド/ピクセルが入れ替わって
-// 同期信号が崩れ、画面が恒久的に真っ暗になることがあった)
-#define HSTX_LINE_WORDS (count_of(hstx_vactive_line) + FRAME_BYTES_PER_LINE / 4)
-static uint32_t hstx_line_buf[2][HSTX_LINE_WORDS] __attribute__((aligned(4)));
-
+static bool hstx_dma_pong = false;
 static uint hstx_v_scanline = SCANLINE_INIT;
+static bool hstx_vactive_cmdlist_posted = false;
 static volatile bool hstx_running = false;
 static bool hstx_dvi_initialized = false;
 
@@ -131,41 +121,41 @@ void hstx_claim_dma_channels() {
 }
 
 //1走査線ごとにDMA完了割込みで次の走査線分の転送を組み立てる (core1で実行)
-//完了したチャンネルはints0の実際のビットで判定する (完了順のトグル推定ではない)。
-//割込みが遅延して2回分の完了がまとまった (coalesce) 場合も両方のビットを処理するため、
-//組み立ての進行がハードウェアのチェーンとずれて同期信号が壊れることはない
-//(遅延中はチェーンが古いバッファを1走査線分再生するだけで、処理後すぐ回復する)
+//pico-examplesのdvi_out_hstx_encoder.cと同じ方式:
+//映像区間ではコマンドリスト→ピクセルデータの順に2回の割込みで1走査線分を供給する
+//(RAM配置: フラッシュ書込中のXIP停止でハンドラが止まらないように)
 void __not_in_flash_func(hstx_dma_irq)() {
     hstx_irq_count++;
-    //ints0はWiFi (CYW43) 等の他チャンネルと共有するため、自分たちのビットのみを
-    //読み取ってクリアする (他チャンネルの未処理ビットを消さない)
-    uint32_t done = dma_hw->ints0 & ((1u << HSTX_DMACH_PING) | (1u << HSTX_DMACH_PONG));
-    dma_hw->ints0 = done;
-    for (uint ch_num = HSTX_DMACH_PING; ch_num <= HSTX_DMACH_PONG; ch_num++) {
-        if (!(done & (1u << ch_num))) continue;
-        //次に表示する走査線 (hstx_v_scanline) を完了したチャンネルへ組み立てる
-        uint line = hstx_v_scanline;
-        dma_channel_hw_t* ch = &dma_hw->ch[ch_num];
-        if (line < MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH + MODE_V_BACK_PORCH) {
-            //垂直ブランキング区間 (1走査線=コマンドリスト7語のみ)
-            bool vsync = line >= MODE_V_FRONT_PORCH && line < MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH;
-            ch->read_addr = (uintptr_t)(vsync ? hstx_vblank_line_vsync_on : hstx_vblank_line_vsync_off);
-            ch->transfer_count = count_of(hstx_vblank_line_vsync_off);
-        } else {
-            //映像区間 (1走査線=コマンドリスト9語+ピクセル90語=99語)。
-            //物理480ラインを2ラインおきにframebufから参照し、240論理ラインのうち
-            //1回だけTICK用カウンタを進める (PicoDVI版core1_scanline_callbackと同じ)
-            uint active_line = line - (MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES);
-            memcpy(&hstx_line_buf[ch_num][count_of(hstx_vactive_line)],
-                   &framebuf[(active_line >> 1) * FRAME_BYTES_PER_LINE],
-                   FRAME_BYTES_PER_LINE);
-            ch->read_addr = (uintptr_t)hstx_line_buf[ch_num];
-            ch->transfer_count = HSTX_LINE_WORDS;
-            if ((active_line & 1) == 0) {
-                _g.linecnt++;
-            }
+    //dma_pongは完了した方のチャンネル (これから組み立て直す方) を示す
+    uint ch_num = hstx_dma_pong ? HSTX_DMACH_PONG : HSTX_DMACH_PING;
+    dma_channel_hw_t* ch = &dma_hw->ch[ch_num];
+    dma_hw->intr = 1u << ch_num;
+    hstx_dma_pong = !hstx_dma_pong;
+
+    if (hstx_v_scanline >= MODE_V_FRONT_PORCH && hstx_v_scanline < (MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH)) {
+        ch->read_addr = (uintptr_t)hstx_vblank_line_vsync_on;
+        ch->transfer_count = count_of(hstx_vblank_line_vsync_on);
+    } else if (hstx_v_scanline < MODE_V_FRONT_PORCH + MODE_V_SYNC_WIDTH + MODE_V_BACK_PORCH) {
+        ch->read_addr = (uintptr_t)hstx_vblank_line_vsync_off;
+        ch->transfer_count = count_of(hstx_vblank_line_vsync_off);
+    } else if (!hstx_vactive_cmdlist_posted) {
+        ch->read_addr = (uintptr_t)hstx_vactive_line;
+        ch->transfer_count = count_of(hstx_vactive_line);
+        hstx_vactive_cmdlist_posted = true;
+    } else {
+        //ピクセルデータ (framebufの1走査線分=90語)。物理480ラインを2ラインおきに参照し、
+        //240論理ラインのうち1回だけTICK用カウンタを進める (PicoDVI版core1_scanline_callbackと同じ)
+        uint active_line = hstx_v_scanline - (MODE_V_TOTAL_LINES - MODE_V_ACTIVE_LINES);
+        ch->read_addr = (uintptr_t)&framebuf[(active_line >> 1) * FRAME_BYTES_PER_LINE];
+        ch->transfer_count = FRAME_BYTES_PER_LINE / 4;
+        hstx_vactive_cmdlist_posted = false;
+        if ((active_line & 1) == 0) {
+            _g.linecnt++;
         }
-        hstx_v_scanline = (line + 1) % MODE_V_TOTAL_LINES;
+    }
+
+    if (!hstx_vactive_cmdlist_posted) {
+        hstx_v_scanline = (hstx_v_scanline + 1) % MODE_V_TOTAL_LINES;
     }
 }
 
@@ -230,14 +220,6 @@ static void hstx_do_start() {
 
     //DMA: ピンポン2チャンネルとも同一設定で、1走査線分転送するごとに相手チャンネルへチェーンする
     //完了したチャンネルはhstx_dma_irqで組み立て直す (相手が転送中の間に次の1走査線分を準備できる)
-    //各バッファの先頭9語は映像区間の共通コマンドリスト (起動時に1度だけ書き込む。
-    //hstx_dma_irqはピクセル部分のみ更新する)
-    memcpy(hstx_line_buf[0], hstx_vactive_line, sizeof hstx_vactive_line);
-    memcpy(hstx_line_buf[1], hstx_vactive_line, sizeof hstx_vactive_line);
-    //自己修復 (core1再起動) 後の開始では旧チェーンの転送が残っている可能性があるため
-    //両チャンネルを中止してから設定し直す (通常起動では何もしないのと同じ)
-    dma_channel_abort(HSTX_DMACH_PING);
-    dma_channel_abort(HSTX_DMACH_PONG);
     dma_channel_config c;
     c = dma_channel_get_default_config(HSTX_DMACH_PING);
     channel_config_set_chain_to(&c, HSTX_DMACH_PONG);
@@ -263,7 +245,6 @@ static void hstx_do_start() {
     );
 
     dma_hw->intr = (1u << HSTX_DMACH_PING) | (1u << HSTX_DMACH_PONG);
-    dma_hw->ints0 = (1u << HSTX_DMACH_PING) | (1u << HSTX_DMACH_PONG);
     dma_hw->inte0 = (1u << HSTX_DMACH_PING) | (1u << HSTX_DMACH_PONG);
 
     //DMAのバス優先度を上げる (フレームバッファ読み出しの取りこぼし防止)
@@ -271,6 +252,8 @@ static void hstx_do_start() {
 
     //走査線カウンタを初期化してping側から開始する (最初の2走査線分は上で組み込み済み)
     hstx_v_scanline = SCANLINE_INIT;
+    hstx_vactive_cmdlist_posted = false;
+    hstx_dma_pong = false;
     dma_channel_start(HSTX_DMACH_PING);
     hstx_running = true;
     dbg_str("[C1] do_start done clk_hstx=");
@@ -286,7 +269,6 @@ static void hstx_do_stop() {
     dma_channel_abort(HSTX_DMACH_PING);
     dma_channel_abort(HSTX_DMACH_PONG);
     dma_hw->intr = (1u << HSTX_DMACH_PING) | (1u << HSTX_DMACH_PONG);
-    dma_hw->ints0 = (1u << HSTX_DMACH_PING) | (1u << HSTX_DMACH_PONG);
     //HSTXを停止する (clk_hstx自体は動いたまま。GPIOはHSTX機能のまま出力が止まるだけ。
     //TFTモードへ切替える場合はtft_startがGP12-16をSPIに再設定する)
     hstx_ctrl_hw->csr = 0;
@@ -375,12 +357,29 @@ bool hstx_selfheal_tick() {
     //旧core1が保持する音声アラームを解放してからcore1をリセットする
     // (解放しないとアラーム番号が再起動のたびに漏れて4回で枯渇する)
     psg_audio_core1_teardown();
+    //旧チェーンの転送が残っていれば中止する (core0から操作する: abortレジスタは共有)
+    dma_channel_abort(HSTX_DMACH_PING);
+    dma_channel_abort(HSTX_DMACH_PONG);
+    dma_hw->intr = (1u << HSTX_DMACH_PING) | (1u << HSTX_DMACH_PONG);
+    dma_hw->inte0 = 0;
     multicore_reset_core1();
     hstx_running = false;
+    hstx_vactive_cmdlist_posted = false;
+    hstx_dma_pong = false;
     //DMAチャンネル確保は起動時のまま有効なのでcore1のエントリだけをやり直す
     hstx_dvi_initialized = true;
     multicore_launch_core1(hstx_core1_main);
-    hstx_dvi_start();
+    //START (タイムアウト付き: core1が応答しなくてもcore0を止めない)
+    if (!multicore_fifo_push_timeout_us(HSTX_CORE_CMD_START, 100000)) {
+        dbg_str("[C0] selfheal start fail\r\n");
+        return false;
+    }
+    uint32_t ack;
+    if (!multicore_fifo_pop_timeout_us(100000, &ack)) {
+        dbg_str("[C0] selfheal ack fail\r\n");
+        return false;
+    }
+    dbg_str("[C0] selfheal ok\r\n");
     return true;
 }
 
