@@ -70,6 +70,13 @@ int main() {
             iotpad_dbg_str(dbg);
         }
         web_loop_last = web_loop_now;
+        //USBホストスタックをメインループでも処理する (タイマー割込み内のtuh_taskは
+        //60Hzまでの呼び出しになるため、キー入力の受付が最大1フレーム遅れていた。
+        //割込み禁止で直列化しタイマーISR内の呼び出しと競合しないようにする。
+        //RUN実行中はメインループが止まるため、ESC入力はタイマーISR側の呼び出しが担う)
+        int usb_save = save_and_disable_interrupts();
+        tuh_task();
+        restore_interrupts(usb_save);
         iotpad_wl_led_apply();//PICO2内蔵LED: timer()からのハートビート/診断希望状態を反映 (CYW43操作はメインスレッド限定)
         iotpad_wifi_tick();//Pico W: WiFi再接続・NTP開始・状態LEDの管理 (IOTPAD)
         //※async contextと同期する処理を含むためメインスレッドからのみ呼ぶ (割り込み内は禁止)
@@ -106,6 +113,17 @@ int main() {
         }
         _g.screen_insertmode = key_flg.insert;
         screen_putc(ch);
+        if (video_output_mode == VIDEO_MODE_DVI && dvi_backend_active()) {
+            //HDMI: 入力エコーを同フレームで表示する (60Hzタイマーの次の全面コピーを待つと
+            //表示が1フレーム遅れて感じるため、カーソル行の走査線のみ即時再描画する)
+            int row_h = FONT_SIZE << _g.screen_big;
+            int top = MARGIN_HEIGHT + _g.cursory * row_h;
+            if (top >= 0 && top + row_h <= FRAME_MAX_HEIGHT) {
+                for (int sl = top; sl < top + row_h; sl++) {
+                    vram_to_framebuf_scanline(sl, _g.cursorflg);
+                }
+            }
+        }
         if (ch == RETURN) {
             uint8* s = screen_gets();
             if (*s == '\'') { // 1.1b14

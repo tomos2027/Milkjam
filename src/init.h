@@ -44,7 +44,6 @@
 //pico
 //グレースケールフレームバッファ (HSTX: 4bpp白=0xF黒=0x0、PicoDVIフォールバック: 2bpp白=0b11黒=0b00)
 static uint8_t framebuf[FRAME_BYTES_PER_LINE * FRAME_MAX_HEIGHT] __attribute__((aligned(4)));
-static uint8_t text_line[TEXT_WIDTH / 8];//1走査線分の文字データ (1bpp、横9/4補正前)
 
 #if MILKJAM_USE_HSTX
 #include "hstx_dvi.h"//HSTXドライバ (4bpp)。hstx_core1_main等を定義する
@@ -98,7 +97,11 @@ void core1_scanline_callback() {
 //framebufには720*240ピクセルのグレースケール色情報が入っている (HSTX: 4bpp白=0xF/黒=0x0、フォールバック: 2bpp白=0b11/黒=0b00)
 //vramには32*24の文字情報が入っている(mag=1の場合)
 //_g.screen_bigは0~3の範囲
+//text_lineをローカルにしているのは、60HzタイマーISR (vram_to_framebuf_all) と
+//メインループのカーソル行即時再描画 (main.c) の両方から呼ばれるため
+//(static共有だとISRの割込みで書き換えられた内容をメインループ側が参照してしまう)
 void vram_to_framebuf_scanline(uint scanline, bool visible_cursor) {
+    uint8_t text_line[TEXT_WIDTH / 8];//1走査線分の文字データ (1bpp、横9/4補正前)
     int vram_y = ((scanline - MARGIN_HEIGHT) / FONT_SIZE) >> _g.screen_big;
     int mag = 1 << _g.screen_big;//文字の大きさの倍率　最大8倍
     if (0 <= vram_y && vram_y < SCREEN_H) {//scanlineが画面の表示範囲なら処理、そうでなければ黒のままでいいので何もしない
@@ -628,6 +631,25 @@ bool timer(repeating_timer_t* rt) {
             _g.linecnt += FRAME_MAX_HEIGHT;
         } else {
             vram_to_framebuf_all(_g.cursorflg);
+#if MILKJAM_USE_HSTX
+            //診断: core1のDMA完了割込み (映像リング) が進行しているか確認する。
+            //チェーンが停止すると映像だけ黒のままcore0 (キー入力等) は生き続けるため、
+            //32フレームごとにIRQカウンタの進行を見て、停止検知を1回だけUART (GP0) へ出力する
+            static uint32_t hstx_diag_last_irq = 0;
+            static uint8_t hstx_diag_stall_logged = 0;
+            if ((frames & 31) == 0) {
+                uint32_t now = hstx_irq_count;
+                if (now == hstx_diag_last_irq) {
+                    if (!hstx_diag_stall_logged) {
+                        hstx_diag_stall_logged = 1;
+                        iotpad_dbg_str("HSTX STALL\n");
+                    }
+                } else {
+                    hstx_diag_last_irq = now;
+                    hstx_diag_stall_logged = 0;
+                }
+            }
+#endif
         }
     }
     //中でsleep_ms()が呼ばれたときに止まるので、本来タイマーの中でtuh_task()を呼び出してはいけないが、なぜかPicoDVIを動かしていると止まらない
