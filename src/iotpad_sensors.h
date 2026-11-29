@@ -137,10 +137,13 @@ static bool bme280_init() {
     return true;
 }
 
-static void bme280_read(float* t, float* h, float* p) {
+//BME280: 変換開始と結果取得を分割する (iotpad_sensors_readをステートマシン化し、
+//sleep_ms(10)の変換待ちでメインループを止めないようにするため)
+static void bme280_start_convert() {
     //forced mode: 温度/気圧/湿度 各x1
     sensor_i2c_write_reg(BME280_ADDR, 0xF4, 0x25);
-    sleep_ms(10); // 変換待ち
+}
+static void bme280_collect(float* t, float* h, float* p) {
     uint8_t data[8];
     if (sensor_i2c_read(BME280_ADDR, 0xF7, data, 8)) {
         *t = *h = *p = 0;
@@ -297,26 +300,29 @@ static bool vl53l0x_init() {
     sensor_i2c_write_reg(VL53L0X_ADDR, 0x00, 0x00);
     return true;
 }
-static float vl53l0x_read_mm() {
+//VL53L0X: 測距開始と完了待ちを分割する (完了待ちのsleep_msループで
+//メインループを最大100ms止めないようにするため)
+static void vl53l0x_start() {
     //single-shot測距
     sensor_i2c_write_reg(VL53L0X_ADDR, 0x00, 0x01);
-    //完了待ち (最大100ms)
-    for (int i = 0; i < 100; i++) {
-        uint8_t st;
-        if (sensor_i2c_read(VL53L0X_ADDR, 0x13, &st, 1) == 0 && (st & 0x07) != 0) {
-            //距離読み取り (12bytes from 0x14)
-            uint8_t data[12];
-            if (sensor_i2c_read(VL53L0X_ADDR, 0x14, data, 12) == 0) {
-                sensor_i2c_write_reg(VL53L0X_ADDR, 0x0B, 0x07); //割り込みクリア
-                if (data[0] == 0) { //ステータス0=正常
-                    return (float)(((uint16_t)data[10] << 8) | data[11]);
-                }
+}
+//完了を1回ポーリングする (準備できていれば距離を取得してtrueを返す)
+static bool vl53l0x_poll(float* mm) {
+    uint8_t st;
+    if (sensor_i2c_read(VL53L0X_ADDR, 0x13, &st, 1) == 0 && (st & 0x07) != 0) {
+        //距離読み取り (12bytes from 0x14)
+        uint8_t data[12];
+        if (sensor_i2c_read(VL53L0X_ADDR, 0x14, data, 12) == 0) {
+            sensor_i2c_write_reg(VL53L0X_ADDR, 0x0B, 0x07); //割り込みクリア
+            if (data[0] == 0) { //ステータス0=正常
+                *mm = (float)(((uint16_t)data[10] << 8) | data[11]);
+                return true;
             }
-            return 0; //測定失敗/範囲外
         }
-        sleep_ms(1);
+        *mm = 0; //測定失敗/範囲外
+        return true;
     }
-    return 0;
+    return false; //まだ測距中
 }
 
 //===== DS18B20 (OneWire) =====
@@ -502,20 +508,86 @@ static void iotpad_sensors_init() {
 }
 
 //===== センサー定期読み取り (1秒ごと、main()のループから呼ぶ) =====
+//1サイクルの読み取りを1I2Cトランザクション (約0.5ms) 以下のステップに分割して実行する。
+//(旧実装は1秒ごとにBME280の変換待ち sleep_ms(10) とVL53L0Xの測距待ち (最大100ms) で
+// メインループをまとめて停止したため、タイピング中にキー入力が溜まって
+// 一気に表示される原因になっていた)
+//ステート: 0=アイドル(1秒待ち) 1=BME280変換待ち 2=BH1750読み取り
+//          3=VL53L0X測距開始済み 4=VL53L0X完了待ち 5=LTR390 6=DS18B20処理
 static uint64_t iotpad_sensors_last_ms = 0;
+static uint8_t sensor_step = 0;
+static uint64_t sensor_wait_us = 0; //変換/測距の開始時刻 (µs)
+static uint8_t sensor_vl_polls = 0; //VL53L0Xの完了待ちポーリング回数
 
 static void iotpad_sensors_read() {
     uint64_t now = to_ms_since_boot(get_absolute_time());
-    if (now - iotpad_sensors_last_ms < 1000) return;
-    iotpad_sensors_last_ms = now;
-    //BME280
-    if (bme_ok) {
-        bme280_read(&cur_t1, &cur_h, &cur_p);
+    uint64_t now_us = time_us_64();
+    switch (sensor_step) {
+    case 0: //アイドル: 1秒ごとにサイクル開始
+        if (now - iotpad_sensors_last_ms < 1000) {
+            //DS18B20は変換時間が750msあるため、サイクル外でもノンブロッキングで進める
+            goto ds18b20;
+        }
+        iotpad_sensors_last_ms = now;
+        if (bme_ok) {
+            bme280_start_convert();
+            sensor_wait_us = now_us;
+            sensor_step = 1;
+        } else {
+            sensor_step = 2;
+        }
+        return;
+    case 1: //BME280: 変換完了待ち (10ms、待ちの間は毎回メインループに戻る)
+        if (now_us - sensor_wait_us < 11000) return;
+        bme280_collect(&cur_t1, &cur_h, &cur_p);
+        sensor_step = 2;
+        return;
+    case 2: //BH1750 (1トランザクション)
+        if (lux_ok) {
+            cur_l = bh1750_read();
+        }
+        if (tof_ok) {
+            vl53l0x_start();
+            sensor_vl_polls = 0;
+            sensor_step = 4;
+        } else {
+            sensor_step = 5;
+        }
+        return;
+    case 4: //VL53L0X: 完了待ち (1回のステータスポーリングごとにメインループに戻る)
+        {
+            float mm = 0;
+            if (vl53l0x_poll(&mm) || ++sensor_vl_polls >= 100) {
+                cur_d = mm / 10.0f; // mm→cm (pad準拠)
+                sensor_step = 5;
+            }
+        }
+        return;
+    case 5: //LTR390 (ALS/UVS交互測定、pad準拠)
+        if (ltr_ok) {
+            if (ltr_current_uvs) {
+                if (ltr390_new_data()) {
+                    uint32_t raw = ltr390_read_raw(LTR390_REG_UVSDATA);
+                    cur_uv = (float)raw;
+                    cur_uvcps = ltr390_raw_to_cps(raw);
+                    //ALSモードに戻す
+                    sensor_i2c_write_reg(LTR390_ADDR, LTR390_REG_MAIN_CTRL, LTR390_MODE_ALS | 0x02);
+                    ltr_current_uvs = false;
+                }
+            } else {
+                if (ltr390_new_data()) {
+                    uint32_t raw = ltr390_read_raw(LTR390_REG_ALSDATA);
+                    cur_l2 = ltr390_raw_to_lux(raw);
+                    //UVSモードに切り替え
+                    sensor_i2c_write_reg(LTR390_ADDR, LTR390_REG_MAIN_CTRL, LTR390_MODE_UVS | 0x02);
+                    ltr_current_uvs = true;
+                }
+            }
+        }
+        sensor_step = 0;
+        return;
     }
-    //BH1750
-    if (lux_ok) {
-        cur_l = bh1750_read();
-    }
+ds18b20:;
     //DS18B20 (ds18b20_enabledがtrueの場合のみ読み取り、ノンブロッキング)
     if (ds18b20_enabled && ds18b20_count > 0) {
         if (!ds18b20_requested) {
@@ -528,31 +600,6 @@ static void iotpad_sensors_read() {
             ds18b20_requested = false;
             //次の変換を即座に開始
             ds18b20_request_convert();
-        }
-    }
-    //VL53L0X
-    if (tof_ok) {
-        cur_d = vl53l0x_read_mm() / 10.0f; // mm→cm (pad準拠)
-    }
-    //LTR390 (ALS/UVS交互測定、pad準拠)
-    if (ltr_ok) {
-        if (ltr_current_uvs) {
-            if (ltr390_new_data()) {
-                uint32_t raw = ltr390_read_raw(LTR390_REG_UVSDATA);
-                cur_uv = (float)raw;
-                cur_uvcps = ltr390_raw_to_cps(raw);
-                //ALSモードに戻す
-                sensor_i2c_write_reg(LTR390_ADDR, LTR390_REG_MAIN_CTRL, LTR390_MODE_ALS | 0x02);
-                ltr_current_uvs = false;
-            }
-        } else {
-            if (ltr390_new_data()) {
-                uint32_t raw = ltr390_read_raw(LTR390_REG_ALSDATA);
-                cur_l2 = ltr390_raw_to_lux(raw);
-                //UVSモードに切り替え
-                sensor_i2c_write_reg(LTR390_ADDR, LTR390_REG_MAIN_CTRL, LTR390_MODE_UVS | 0x02);
-                ltr_current_uvs = true;
-            }
         }
     }
 }
