@@ -17,7 +17,7 @@
 //※GP20はサウンド出力専用 (sound.h SOUND_PIN=20) — DS18B20には使わない
 
 //===== I2Cヘルパー =====
-#define SENSOR_I2C_TIMEOUT_US 10000
+#define SENSOR_I2C_TIMEOUT_US 2500 //故障/応答なしセンサーでもメインループを長く塞がない (旧10ms)
 
 static int sensor_i2c_write(uint8_t addr, const uint8_t* src, int len) {
     int res = i2c_write_timeout_us(i2c_default, addr, (uint8_t*)src, len, false, SENSOR_I2C_TIMEOUT_US);

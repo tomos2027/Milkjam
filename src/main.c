@@ -57,9 +57,9 @@ int main() {
 
         key_flg.insert = key_flg.bkinsert;
     }
-    //メインループ停滞検出 (診断): 周回が500ms以上滞留したらUARTに出力する。
-    //ブラウザ側で画面更新/キー入力が止まったとき、デバイス側メインループのブロック
-    //(lwIPロック待ち、I2C/センサー読み取り等) の有無を判別できる。
+    //メインループ停滞検出 (診断): 周回が滞留したらUARTに出力する。
+    //500ms以上=重大滞留 (MAIN STALL)、30ms以上=軽微滞留 (MAIN SLOW、キー入力の
+    //途切れの原因特定用: lwIPロック待ち、I2C/センサー読み取り等の有無を判別できる)。
     //※RUN実行中はexec()がブロックするため本ログは正常動作でも出る (仕様)
     uint32_t web_loop_last = to_ms_since_boot(get_absolute_time());
     while (1) {
@@ -67,6 +67,10 @@ int main() {
         if (web_loop_now - web_loop_last > 500) {
             char dbg[48];
             snprintf(dbg, sizeof dbg, "MAIN STALL %ums\n", (int)(web_loop_now - web_loop_last));
+            iotpad_dbg_str(dbg);
+        } else if (web_loop_now - web_loop_last > 30) {
+            char dbg[48];
+            snprintf(dbg, sizeof dbg, "MAIN SLOW %ums\n", (int)(web_loop_now - web_loop_last));
             iotpad_dbg_str(dbg);
         }
         web_loop_last = web_loop_now;

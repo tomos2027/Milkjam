@@ -14,6 +14,7 @@
 #include "hardware/structs/bus_ctrl.h"
 #include "hardware/structs/hstx_ctrl.h"
 #include "hardware/structs/hstx_fifo.h"
+#include "pico/flash.h"
 
 //DVIのTMDSコントロールシンボル (RAWコマンドで同期信号区間に出力する)
 #define TMDS_CTRL_00 0x354u
@@ -169,9 +170,14 @@ static void hstx_do_start() {
                     CLOCKS_CLK_HSTX_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS,
                     clock_get_hz(clk_sys),
                     HSTX_PIXEL_CLOCK_HZ);
-    //HSTXブロックをリセットして既知の状態から設定し直す (停止後の再開始・SLEEP復帰対策)
-    reset_block_num(RESET_HSTX);
-    unreset_block_num_wait_blocking(RESET_HSTX);
+    //HSTXブロックに加えDMAブロック全体もリセットして既知の状態から設定し直す
+    //(停止後の再開始・SLEEP復帰対策に加え、フラッシュ書込 (SAVE/KBD/設定保存) の後は
+    // DMA完了割込みが再開しないことがあり、チャンネル再設定だけでは復旧しないため。
+    // RP2350のHSTX実装で同現象を確認済みの実装と同一の対策。
+    // DMAブロックのリセットはCYW43等の他チャネルの設定も消すが、それらは転送のたびに
+    // dma_channel_configureし直すため自動復旧する)
+    reset_block(RESETS_RESET_DMA_BITS | RESETS_RESET_HSTX_BITS);
+    unreset_block_wait(RESETS_RESET_DMA_BITS | RESETS_RESET_HSTX_BITS);
 
     //TMDSエンコーダを4bppグレースケール用に設定 (全レーン4bit入力、NBITS=3/ROT=28で
     //1ワード=8ピクセルを下位ビットから消費する)。白 (0xF) はTMDS 0xF0 (94%白)、黒 (0x0) はTMDS 0x00
@@ -245,6 +251,8 @@ static void hstx_do_start() {
     );
 
     dma_hw->intr = (1u << HSTX_DMACH_PING) | (1u << HSTX_DMACH_PONG);
+    //NVICに残った割込み保留を消してから有効化する (ブロックリセット後の誤割込み防止)
+    irq_clear(DMA_IRQ_0);
     dma_hw->inte0 = (1u << HSTX_DMACH_PING) | (1u << HSTX_DMACH_PONG);
 
     //DMAのバス優先度を上げる (フレームバッファ読み出しの取りこぼし防止)
@@ -281,6 +289,14 @@ static void hstx_do_stop() {
 //NTSC/TFTモードで起動した場合もcore1はFIFO待機し、PSG音声タイマーだけが動き続ける
 void hstx_core1_main() {
     dbg_str("[C1] enter\r\n");
+    //フラッシュ書込 (SAVE/KBD/設定保存) 中にcore1を安全に停止させる準備:
+    //これがないとflash_safe_executeがcore1のロックアウトに失敗し (NOT_PERMITTED)、
+    //書込中にcore1がXIPフラッシュを実行しようとしてDMA完了割込みが再開しなくなる
+    //(RP2350 HSTX実装で同現象を確認済みの実装と同一の対策)
+    //※自己修復によるcore1再起動後にロックアウト受諾状態が残るとvictim_initが
+    // no-opになりFIFO割込みが再登録されないため、先にdeinitして状態を消す
+    multicore_lockout_victim_deinit();
+    flash_safe_execute_core_init();
     //DMA完了割込みをcore1最高優先度にする: 同じcore1で常駐するPSG音声アラーム
     //(18µs周期) の処理がDMA割込みを遅延させないようにする。DMA割込みは完了後
     //約5µs以内に次の転送を組み立てる必要があり、音声再生中のアラーム処理

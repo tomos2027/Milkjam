@@ -15,7 +15,7 @@
 #define OLED_BUFSIZ   (OLED_WIDTH * OLED_PAGES)
 
 //画面更新間隔 (padのDISPLAY_UPDATE_INTERVAL_MS準拠)
-#define OLED_UPDATE_INTERVAL_MS 200
+#define OLED_UPDATE_INTERVAL_MS 500 //状態表示には十分 (描画の滞留を減らすため200から延長)
 
 //===== SSD1306 コマンド =====
 #define OLED_CMD          0x00
@@ -305,7 +305,7 @@ static void iotpad_oled_update() {
     if (!oled_ok || oled_direct) return;
     //分割送信中: 毎ループ少しずつ送る (1回あたり約3ms、全体で約8ループ分)
     if (oled_flush_page < OLED_PAGES) {
-        oled_flush_pump(4);
+        oled_flush_pump(2); //1パスあたり約1.5ms (キー入力の滞留を抑える)
         return;
     }
     uint32_t now = to_ms_since_boot(get_absolute_time());
