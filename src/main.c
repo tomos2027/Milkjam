@@ -80,46 +80,51 @@ int main() {
         tuh_task();
         restore_interrupts(usb_save);
         //キー入力の処理を重い定期処理 (OLED/WiFi/センサー等) の前に移動:
-        //エコーが定期処理の完了待ちで遅れる (数文字溜まって一気に表示される) のを防ぐ
+        //エコーが定期処理の完了待ちで遅れる (数文字溜まって一気に表示される) のを防ぐ。
+        //溜まっている分は1周で全部処理する (RETURNで中断、次の周期へ)
         screen_showCursor(1);
         IJB_random(1);
-        int ch = key_getKey();
-        if (ch > 0) {
+        bool any_key = false;
+        int ch;
+        while ((ch = key_getKey()) > 0) {
+            any_key = true;
             if (_g.uartmode_txd & 4) { // 1.2b62 UART echo back
                 uart_putc(ch); // 1.3b2
             }
-            if (ch != ESC) {
-                _g.screen_insertmode = key_flg.insert;
-                screen_putc(ch);
-                if (video_output_mode == VIDEO_MODE_DVI && dvi_backend_active()) {
-                    //HDMI: 入力エコーを同フレームで表示する (60Hzタイマーの次の全面コピーを待つと
-                    //表示が1フレーム遅れて感じるため、カーソル行の走査線のみ即時再描画する)
-                    int row_h = FONT_SIZE << _g.screen_big;
-                    int top = MARGIN_HEIGHT + _g.cursory * row_h;
-                    if (top >= 0 && top + row_h <= FRAME_MAX_HEIGHT) {
-                        for (int sl = top; sl < top + row_h; sl++) {
-                            vram_to_framebuf_scanline(sl, _g.cursorflg);
-                        }
+            if (ch == ESC) {
+                continue;
+            }
+            _g.screen_insertmode = key_flg.insert;
+            screen_putc(ch);
+            if (ch == RETURN) {
+                uint8* s = screen_gets();
+                if (*s == '\'') { // 1.1b14
+                } else if (*s != 0) {
+                    uint8 i;
+                    for (i = 0; i < N_LINEBUF; i++) {
+                        linebuf[i] = s[i];
+                        if (!s[i])
+                            break;
+                    }
+                    if (s[i]) {
+                        //					put_str("Too long line\n");
+                        put_str("Too long\n"); // 1.2b45
+                    } else {
+                        linebuf[i] = 0; // いっぱいまで入れるとバグっていた 1.2b32
+                        exec(linebuf);
                     }
                 }
-                if (ch == RETURN) {
-                    uint8* s = screen_gets();
-                    if (*s == '\'') { // 1.1b14
-                    } else if (*s != 0) {
-                        uint8 i;
-                        for (i = 0; i < N_LINEBUF; i++) {
-                            linebuf[i] = s[i];
-                            if (!s[i])
-                                break;
-                        }
-                        if (s[i]) {
-                            //					put_str("Too long line\n");
-                            put_str("Too long\n"); // 1.2b45
-                        } else {
-                            linebuf[i] = 0; // いっぱいまで入れるとバグっていた 1.2b32
-                            exec(linebuf);
-                        }
-                    }
+                break; //RETURN後は残りの定期処理を実行してから次の周期へ
+            }
+        }
+        if (any_key && video_output_mode == VIDEO_MODE_DVI && dvi_backend_active()) {
+            //HDMI: 入力エコーを同フレームで表示する (60Hzタイマーの次の全面コピーを待つと
+            //表示が1フレーム遅れて感じるため、カーソル行の走査線のみ即時再描画する)
+            int row_h = FONT_SIZE << _g.screen_big;
+            int top = MARGIN_HEIGHT + _g.cursory * row_h;
+            if (top >= 0 && top + row_h <= FRAME_MAX_HEIGHT) {
+                for (int sl = top; sl < top + row_h; sl++) {
+                    vram_to_framebuf_scanline(sl, _g.cursorflg);
                 }
             }
         }

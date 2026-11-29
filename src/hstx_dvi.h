@@ -281,6 +281,13 @@ static void hstx_do_stop() {
 //NTSC/TFTモードで起動した場合もcore1はFIFO待機し、PSG音声タイマーだけが動き続ける
 void hstx_core1_main() {
     dbg_str("[C1] enter\r\n");
+    //DMA完了割込みをcore1最高優先度にする: 同じcore1で常駐するPSG音声アラーム
+    //(18µs周期) の処理がDMA割込みを遅延させないようにする。DMA割込みは完了後
+    //約5µs以内に次の転送を組み立てる必要があり、音声再生中のアラーム処理
+    // (psg_emu_tick、2〜5µs+) が重なると猶予を超えてチェーンが古いバッファで
+    // 再始動し、同期信号が崩れて画面が真っ暗になることがあった
+    //(同優先度では割込みの横取りは起こらないため、明示的にDMA側を高くする)
+    irq_set_priority(DMA_IRQ_0, PICO_HIGHEST_IRQ_PRIORITY);
     irq_set_exclusive_handler(DMA_IRQ_0, hstx_dma_irq);
     irq_set_enabled(DMA_IRQ_0, true);
     psg_audio_core1_setup();//音声用の生ハードウェアアラーム+18µs常駐タイマー (core1上で動く)
