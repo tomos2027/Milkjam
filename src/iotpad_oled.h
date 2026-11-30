@@ -286,8 +286,15 @@ static void oled_update_display() {
         oled_linef(4, "RTC:%d DS:%d", rtc_ok ? 1 : 0, ds18b20_enabled ? 1 : 0);
         break;
     }
-    //診断行: メインループ最大停滞 (ms) とタイマー割込み最大時間 (µs) — もたつき切り分け用
-    oled_linef(5, "L:%ums T:%uus", (unsigned)iotpad_diag_loop_ms, (unsigned)iotpad_diag_isr_us);
+    //診断: メインループ最大停滞 (ms/秒) を1行目の右端 (WiFiアイコンの左) に表示する
+    //(OLEDはフォントにより5行分しかなく6行目は画面外のため、切り分け用の診断値は
+    // 右上の余白にコンパクトに表示する。幅は画面外描画 (クリップされる) で測る)
+    {
+        char diag[12];
+        snprintf(diag, sizeof diag, "L%u", (unsigned)iotpad_diag_loop_ms);
+        int dw = oled_draw_str(OLED_WIDTH, oled_line_y(0), diag) - OLED_WIDTH;
+        oled_draw_str(OLED_WIDTH - WIFI_ICON_W - 2 - dw - 3, oled_line_y(0), diag);
+    }
     if (oled_defer_send) {
         //定期更新: 分割送信を開始 (毎ループのoled_flush_pumpで送り切る)
         oled_defer_send = false;
