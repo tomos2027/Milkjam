@@ -163,10 +163,59 @@ void vram_to_framebuf_scanline(uint scanline, bool visible_cursor) {
     }
 }
 
+//DVI表示の差分更新用シャドウ (前回描画時のVRAMコードとカーソル状態)。
+//60Hzごとの全画面コピー (HDMIで約4ms/フレーム) がcore0を占有しキー入力をもたつかせるため、
+//変化のあった行だけを再描画する (アイドル時は比較のみで約0.2ms)
+static uint8_t framebuf_shadow[CHAR_MAX_COLS * CHAR_MAX_ROWS];
+static uint8_t shadow_big = 0xFF;//前回のscreen_big (0xFF=未初期化→全体再描画)
+static uint8_t shadow_invert = 0xFF;
+static uint8_t shadow_insert = 0xFF;//前回の挿入モード (カーソル形状に影響)
+static uint8_t shadow_cursor_phase = 0xFF;//前回のカーソル点滅位相
+static uint8_t shadow_cursor_visible = 0xFF;
+static int shadow_cursorx = -1, shadow_cursory = -1;
+
 void vram_to_framebuf_all(bool visible_cursor) {
-    for (int sl = 0; sl < FRAME_MAX_HEIGHT; sl++) {
-        vram_to_framebuf_scanline(sl, visible_cursor);
+    int w = SCREEN_W, h = SCREEN_H;
+    uint8_t phase = (frames >> 4) & 1;
+    //表示モード (拡大/反転) の変化と定期 (約1秒ごと) で全体再描画する (取りこぼしの保険)
+    bool full = (_g.screen_big != shadow_big) || (_g.screen_invert != shadow_invert)
+             || ((frames & 63) == 0);
+    if (full) {
+        shadow_big = _g.screen_big;
+        shadow_invert = _g.screen_invert;
     }
+    int row_lines = FONT_SIZE << _g.screen_big;
+    for (int r = 0; r < h; r++) {
+        uint8_t* row = &vram[r * w];
+        uint8_t* sh = &framebuf_shadow[r * CHAR_MAX_COLS];
+        //カーソル行 (現在のカーソル位置と前回のカーソル位置の両方):
+        //位相・位置・挿入モード・表示状態の変化でも再描画する (カーソル跡の消去を含む)
+        bool cursor_row_affected = (visible_cursor && _g.cursory == r)
+                                || (shadow_cursor_visible && shadow_cursory == r);
+        bool cursor_state_changed = cursor_row_affected &&
+            (phase != shadow_cursor_phase
+             || (visible_cursor && _g.cursorx != shadow_cursorx)
+             || (uint8_t)key_flg.insert != shadow_insert
+             || visible_cursor != shadow_cursor_visible);
+        if (!full && !cursor_state_changed && memcmp(row, sh, w) == 0) {
+            //PCG (0xE0-0xFF) 使用行は毎フレーム再描画 (POKE #700でのフォント書き換えに追従)
+            bool has_pcg = false;
+            for (int i = 0; i < w; i++) {
+                if (row[i] >= 0xE0) { has_pcg = true; break; }
+            }
+            if (!has_pcg) continue;
+        }
+        int top = MARGIN_HEIGHT + r * row_lines;
+        for (int sl = top; sl < top + row_lines; sl++) {
+            vram_to_framebuf_scanline(sl, visible_cursor);
+        }
+        memcpy(sh, row, w);
+    }
+    shadow_cursorx = _g.cursorx;
+    shadow_cursory = _g.cursory;
+    shadow_cursor_phase = phase;
+    shadow_insert = key_flg.insert;
+    shadow_cursor_visible = visible_cursor ? 1 : 0;
 }
 
 //NTSC用フォントRAM (IchigoJamのフォント+PCG+カーソル表示用の0xFF)
@@ -307,11 +356,13 @@ void save_video_mode_config(uint8_t mode) {
         flash_range_program(offset, tflash, FLASH_SECTOR_SIZE);
         //フラッシュ書込後はDMA完了割込みが再開しないことがあるため次回開始時にDMAブロックをリセットする
         hstx_block_reset_pending = true;
-        restore_interrupts(save);
         if (active) {
-            //再開は割込み復帰後に行う (開始処理が割込みを必要とする実装になっても安全なように)
+            //割込み禁止中に再開する: DMAブロックのリセットを割込み許可後に行うと
+            //稼働中のCYW43等のDMA転送を破壊しドライバのエラー復旧がcore0を消費して
+            //キー入力がもたつくため。hstx_send_cmdは割込みを必要としない (SEV/WFE) ので安全
             video_on();
         }
+        restore_interrupts(save);
     } else {
         //NTSCは映像を止めずに書き込む (DMAチェーンはSRAMだけで動くので、割り込み禁止中も同期信号は保たれ、
         //画面は書込中一時フリーズするだけ)。TFTも同様 (SPIはタイマー割り込み駆動のため書込中は更新が止まるだけ)
