@@ -30,6 +30,29 @@ static bool oled_ok = false;
 //(キー入力のもたつきの原因切り分け用。main.cとinit.hのtimer()が更新、OLEDに表示)
 static volatile uint32_t iotpad_diag_loop_ms = 0;
 static volatile uint32_t iotpad_diag_isr_us = 0;
+
+//セクション別の最大所要時間 (µs/秒) — もたつきの原因となっている処理を特定する
+static volatile uint32_t iotpad_diag_sec_max[10];
+static const char* iotpad_diag_sec_name[10] = {
+    "tu",//tuh_task (USB処理)
+    "ke",//キー入力処理 (key_getKey+エコー)
+    "sh",//hstx_selfheal_tick
+    "wl",//iotpad_wl_led_apply
+    "wi",//iotpad_wifi_tick
+    "we",//iotpad_web_tick
+    "se",//iotpad_sensors_read
+    "ol",//iotpad_oled_update
+    "tb",//iotpad_tb_tick
+    "sl",//SLEEP処理
+};
+static volatile int8_t iotpad_diag_worst_idx = -1;//直近1秒で最も時間を消費したセクション (-1=タイマー割込み)
+//計測マクロ: exprの所要時間 (µs) をセクションidxの最大値に反映する
+#define IOTPAD_DIAG_TIME(idx, expr) do { \
+    uint32_t _t0 = time_us_32(); \
+    expr; \
+    uint32_t _d = time_us_32() - _t0; \
+    if (_d > iotpad_diag_sec_max[idx]) iotpad_diag_sec_max[idx] = _d; \
+} while (0)
 static bool oled_direct = false;
 static int  oled_font_index = OLED_DEFAULT_FONT;
 static int  oled_cursor_x = 0, oled_cursor_y = 0;
@@ -290,8 +313,10 @@ static void oled_update_display() {
     //(OLEDはフォントにより5行分しかなく6行目は画面外のため、切り分け用の診断値は
     // 右上の余白にコンパクトに表示する。幅は画面外描画 (クリップされる) で測る)
     {
-        char diag[12];
-        snprintf(diag, sizeof diag, "L%u", (unsigned)iotpad_diag_loop_ms);
+        //最悪セクション名を付けて表示 (例: L1000tu = tuh_taskが1秒ブロック)
+        char diag[16];
+        const char* tag = iotpad_diag_worst_idx >= 0 ? iotpad_diag_sec_name[iotpad_diag_worst_idx] : "is";
+        snprintf(diag, sizeof diag, "L%u%s", (unsigned)iotpad_diag_loop_ms, tag);
         int dw = oled_draw_str(OLED_WIDTH, oled_line_y(0), diag) - OLED_WIDTH;
         oled_draw_str(OLED_WIDTH - WIFI_ICON_W - 2 - dw - 3, oled_line_y(0), diag);
     }

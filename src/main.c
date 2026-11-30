@@ -73,29 +73,41 @@ int main() {
             snprintf(dbg, sizeof dbg, "MAIN SLOW %ums\n", (int)(web_loop_now - web_loop_last));
             iotpad_dbg_str(dbg);
         }
-        //診断: メインループ周回時間の最大値を1秒ごとに公開 (OLEDに表示)
+        //診断: メインループ周回時間の最大値を1秒ごとに公開 (OLEDに表示)。
+        //セクション別の最大所要時間とタイマー割込み時間 (is) も比較し、
+        //最も時間を消費した処理のタグをOLEDに表示する
         {
             static uint32_t loop_max = 0, loop_win = 0;
             if (web_loop_now - web_loop_last > loop_max) loop_max = web_loop_now - web_loop_last;
             if (web_loop_now - loop_win >= 1000) {
-                iotpad_diag_loop_ms = loop_max;
+                uint32_t worst = iotpad_diag_isr_us;
+                int worst_idx = -1;
+                for (int i = 0; i < 10; i++) {
+                    if (iotpad_diag_sec_max[i] > worst) { worst = iotpad_diag_sec_max[i]; worst_idx = i; }
+                    iotpad_diag_sec_max[i] = 0;
+                }
+                iotpad_diag_loop_ms = worst / 1000;
+                iotpad_diag_worst_idx = (int8_t)worst_idx;
                 loop_max = 0;
                 loop_win = web_loop_now;
             }
         }
         web_loop_last = web_loop_now;
         //HSTX映像チェーンの自己修復 (timer()が停止検知したときのみ動く)
-        hstx_selfheal_tick();
+        IOTPAD_DIAG_TIME(2, hstx_selfheal_tick());
         //USBホストスタックをメインループでも処理する (タイマー割込み内のtuh_taskは
         //60Hzまでの呼び出しになるため、キー入力の受付が最大1フレーム遅れていた。
         //割込み禁止で直列化しタイマーISR内の呼び出しと競合しないようにする。
         //RUN実行中はメインループが止まるため、ESC入力はタイマーISR側の呼び出しが担う)
-        int usb_save = save_and_disable_interrupts();
-        tuh_task();
-        restore_interrupts(usb_save);
+        IOTPAD_DIAG_TIME(0, {
+            int usb_save = save_and_disable_interrupts();
+            tuh_task();
+            restore_interrupts(usb_save);
+        });
         //キー入力の処理を重い定期処理 (OLED/WiFi/センサー等) の前に移動:
         //エコーが定期処理の完了待ちで遅れる (数文字溜まって一気に表示される) のを防ぐ。
         //溜まっている分は1周で全部処理する (RETURNで中断、次の周期へ)
+        IOTPAD_DIAG_TIME(1, {
         screen_showCursor(1);
         IJB_random(1);
         bool any_key = false;
@@ -130,26 +142,27 @@ int main() {
                 }
                 break; //RETURN後は残りの定期処理を実行してから次の周期へ
             }
-        }
-        if (any_key && video_output_mode == VIDEO_MODE_DVI && dvi_backend_active()) {
-            //HDMI: 入力エコーを同フレームで表示する (60Hzタイマーの次の全面コピーを待つと
-            //表示が1フレーム遅れて感じるため、カーソル行の走査線のみ即時再描画する)
-            int row_h = FONT_SIZE << _g.screen_big;
-            int top = MARGIN_HEIGHT + _g.cursory * row_h;
-            if (top >= 0 && top + row_h <= FRAME_MAX_HEIGHT) {
-                for (int sl = top; sl < top + row_h; sl++) {
-                    vram_to_framebuf_scanline(sl, _g.cursorflg);
+            if (any_key && video_output_mode == VIDEO_MODE_DVI && dvi_backend_active()) {
+                //HDMI: 入力エコーを同フレームで表示する (60Hzタイマーの次の全面コピーを待つと
+                //表示が1フレーム遅れて感じるため、カーソル行の走査線のみ即時再描画する)
+                int row_h = FONT_SIZE << _g.screen_big;
+                int top = MARGIN_HEIGHT + _g.cursory * row_h;
+                if (top >= 0 && top + row_h <= FRAME_MAX_HEIGHT) {
+                    for (int sl = top; sl < top + row_h; sl++) {
+                        vram_to_framebuf_scanline(sl, _g.cursorflg);
+                    }
                 }
             }
         }
-        iotpad_wl_led_apply();//PICO2内蔵LED: timer()からのハートビート/診断希望状態を反映 (CYW43操作はメインスレッド限定)
-        iotpad_wifi_tick();//Pico W: WiFi再接続・NTP開始・状態LEDの管理 (IOTPAD)
+        });
+        IOTPAD_DIAG_TIME(3, iotpad_wl_led_apply());//PICO2内蔵LED: timer()からのハートビート/診断希望状態を反映 (CYW43操作はメインスレッド限定)
+        IOTPAD_DIAG_TIME(4, iotpad_wifi_tick());//Pico W: WiFi再接続・NTP開始・状態LEDの管理 (IOTPAD)
         //※async contextと同期する処理を含むためメインスレッドからのみ呼ぶ (割り込み内は禁止)
-        iotpad_web_tick();//Pico W: Web表示モードの画面転送タイマー鎖の自己修復 (ext_web.h)
-        iotpad_sensors_read();//Pico W: IOTPADセンサー定期読み取り (1秒ごと、I2C/OneWire)
-        iotpad_oled_update();//Pico W: IOTPAD OLED定期更新 (IOTPAD)
-        iotpad_tb_tick();//Pico W: ThingsBoard自動送信 (IOTPAD)
-        if (_g.sleepflg) {
+        IOTPAD_DIAG_TIME(5, iotpad_web_tick());//Pico W: Web表示モードの画面転送タイマー鎖の自己修復 (ext_web.h)
+        IOTPAD_DIAG_TIME(6, iotpad_sensors_read());//Pico W: IOTPADセンサー定期読み取り (1秒ごと、I2C/OneWire)
+        IOTPAD_DIAG_TIME(7, iotpad_oled_update());//Pico W: IOTPAD OLED定期更新 (IOTPAD)
+        IOTPAD_DIAG_TIME(8, iotpad_tb_tick());//Pico W: ThingsBoard自動送信 (IOTPAD)
+        IOTPAD_DIAG_TIME(9, if (_g.sleepflg) {
             _g.sleepflg = 0;
             //自動起動時は2秒待ってから、ESCが押されていなかったらプログラムを実行する
             //2秒待つのはロボットに差したときなどにいきなり動かないためと、USBキーボードの接続をするため
@@ -163,7 +176,7 @@ int main() {
                 *linebuf = 1;
                 exec("LRUN");
             }
-        }
+        });
         // __wfe();
     }
     __builtin_unreachable();
