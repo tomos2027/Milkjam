@@ -7,7 +7,9 @@
 #include "all_includes.h"
 
 #include "pico/cyw43_arch.h"
+#include "pico/cyw43_driver.h"
 #include "cyw43.h"
+#include "hardware/pio.h"
 #include "lwip/ip_addr.h"
 #include "lwip/netif.h"
 #include "lwip/apps/sntp.h"
@@ -54,6 +56,7 @@ static bool iotpad_wifi_want;      // 接続を維持すべきか (SSID保存済
 static uint32_t iotpad_wifi_connect_ms; // 最終接続開始時刻(起動ms)
 static bool iotpad_ntp_done;        // 今回の接続でNTP同期を開始済み
 static volatile bool iotpad_sntp_synced; // SNTP受信済み (lwIP IRQが書くためvolatile)
+void iotpad_cyw43_reapply_clock();//sysクロック変更後のCYW43 PIO SPI分周比再調整 (後で定義)
 static bool iotpad_sntp_started;    // sntp_init実行済み (2重init防止)
 static uint64_t iotpad_sntp_us_base; // SNTP受信時の起動クロック(µs)
 static uint32_t iotpad_sntp_sec_base; // SNTP受信時のUNIX秒(UTC)
@@ -355,12 +358,50 @@ void iotpad_wifi_bootinit() {
     }
     iotpad_dbg_str("PW: cyw43 init OK\r\n");
     iotpad_wifi_started = true;
+    iotpad_cyw43_reapply_clock();//起動時のクロックをdividerの基準として記録
     iotpad_wifi_update_status_led(false);//未接続=消灯
     if (video_output_mode == VIDEO_MODE_WEB) {
         //Web表示モード (SWITCH 3) で起動: 家のWiFiには繋がずAP+Webサーバーを起動する
         iotpad_web_ap_start();
     } else if (iotpad_ssid[0]) {
         iotpad_wifi_join_async();
+    }
+}
+
+//sysクロック変更後にCYW43 (WiFi) のPIO SPI分周比を再調整する
+//SWITCHコマンドはsysクロックを切替える (NTSC/WEB=157.5MHz、DVI/TFT=270MHz) が、
+//CYW43との通信はPIO (固定divider=2) で行われSPI速度がクロックに比例するため、
+//270MHzではSPIが規格速度 (約33MHz) を大きく超え、転送エラーとドライバのエラー復旧が
+//core0を圧迫してキー入力がもたついていた (SDKのcyw43_driver.hにも「system clockを
+//変えた場合はdividerの調整が必要」と記載がある)。起動時のSPI速度を維持するように
+//dividerを再計算して適用する (video_switch_modeからクロック変更のたびに呼ぶ)
+static uint32_t cyw43_div_clock_hz = 0;//現在のdividerが対応するclk_sys (0=未記録)
+void iotpad_cyw43_reapply_clock() {
+    if (!iotpad_wifi_started) return;
+    uint32_t clk = clock_get_hz(clk_sys);
+    if (cyw43_div_clock_hz == 0) {
+        cyw43_div_clock_hz = clk;//初回 (cyw43_arch_init直後) は基準を記録するだけ
+        return;
+    }
+    if (clk == cyw43_div_clock_hz) return;
+    //divider = 2 × 新clk / 基準clk (8.8固定小数点。起動時 divider=2、SPI速度=基準clk/4を維持)
+    uint32_t d88 = (uint32_t)(((uint64_t)clk * 2 * 256 + cyw43_div_clock_hz / 2) / cyw43_div_clock_hz);
+    uint32_t div_int = d88 >> 8;
+    uint8_t div_frac8 = (uint8_t)(d88 & 0xFF);
+    if (div_int == 0) { div_int = 1; div_frac8 = 0; }
+    cyw43_set_pio_clkdiv_int_frac8(div_int, div_frac8);
+    cyw43_div_clock_hz = clk;
+    //稼働中のSMへも適用する (setterは次回SM初期化時にしか反映されないため):
+    //WL_CLOCK (GP29) をサイドセットするSMを探してCLKDIVを書き換える
+    PIO pio = gpio_get_function(CYW43_DEFAULT_PIN_WL_CLOCK) == GPIO_FUNC_PIO1 ? pio1 : pio0;
+    for (uint sm = 0; sm < NUM_PIO_STATE_MACHINES; sm++) {
+        //PINCTRLレジスタを直接読み、WL_CLOCK (GP29) をサイドセットするSMを探す
+        uint pinctrl = pio->sm[sm].pinctrl;
+        if (((pinctrl >> PIO_SM0_PINCTRL_SIDESET_BASE_LSB) & 0x1f) == CYW43_DEFAULT_PIN_WL_CLOCK) {
+            pio_sm_set_clkdiv(pio, sm, (float)d88 / 256.0f);
+            pio_sm_clkdiv_restart(pio, sm);
+            break;
+        }
     }
 }
 
