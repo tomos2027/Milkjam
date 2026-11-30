@@ -818,6 +818,12 @@ void pico_init() {
 
     // init host stack on configured roothub port
     tuh_init(BOARD_TUH_RHPORT);
+    //USBホスト割込みを既定 (0x80) より高くする: 既定では60Hzタイマー (表示コピー)、
+    //CYW43、UARTと同じ優先度のため、表示コピー中や重い割込み処理中にUSBキーレポートの
+    //受信が遅延してキー入力がもたつく (NTSCモードではさらに走査線合成割込みが優先度0で
+    //CPUの大半を占める)。USB割込みハンドラは短時間で終わるため0x20にしても他へ影響しない
+    //(NTSCの合成割込み (0) よりは下位のまま: 表示位相維持を優先)
+    irq_set_priority(USBCTRL_IRQ, 0x20);
     tuh_task();//消すと起動時にキーボード接続していた時に、認識しない時がある？
     add_repeating_timer_us(-16666, timer, NULL, &out);//60FPS
     //ウォッチドッグ: core0が固まったら自動再起動する (timer()でfeedする)
