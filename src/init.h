@@ -449,6 +449,7 @@ void video_switch_mode(uint8_t mode) {
     set_uart_bps();
     io_reconfig_pwm();
     sd_reconfig_spi();//SD使用中ならSPI1のbaudを新しいクロックに合わせ直す
+    i2c_reconfig();//I2C (OLED/センサー) もdividerが起動時のclk_sys基準のため再設定する
     video_output_mode = mode;
     sound_update_mode_gate();//ビデオモードに応じて音声 (PSG) の使用可否を更新
     if (video_clock_is_ntsc()) {
@@ -627,6 +628,7 @@ void heartbeat_boot_sequence() {
 }
 
 bool timer(repeating_timer_t* rt) {
+    uint32_t isr_t0 = time_us_32();
     frames++;
     watchdog_update();//ウォッチドッグをfeedする (core0が固まったら自動再起動)
     psg_tick();
@@ -717,6 +719,16 @@ bool timer(repeating_timer_t* rt) {
                 }
             }
 #endif
+        }
+    }
+    //診断: 割込み処理時間の最大値を1秒ごとに公開 (OLEDに表示)
+    {
+        uint32_t dur = time_us_32() - isr_t0;
+        static uint32_t isr_max = 0;
+        if (dur > isr_max) isr_max = dur;
+        if ((frames % 60) == 0) {
+            iotpad_diag_isr_us = isr_max;
+            isr_max = 0;
         }
     }
     //中でsleep_ms()が呼ばれたときに止まるので、本来タイマーの中でtuh_task()を呼び出してはいけないが、なぜかPicoDVIを動かしていると止まらない

@@ -73,6 +73,16 @@ int main() {
             snprintf(dbg, sizeof dbg, "MAIN SLOW %ums\n", (int)(web_loop_now - web_loop_last));
             iotpad_dbg_str(dbg);
         }
+        //診断: メインループ周回時間の最大値を1秒ごとに公開 (OLEDに表示)
+        {
+            static uint32_t loop_max = 0, loop_win = 0;
+            if (web_loop_now - web_loop_last > loop_max) loop_max = web_loop_now - web_loop_last;
+            if (web_loop_now - loop_win >= 1000) {
+                iotpad_diag_loop_ms = loop_max;
+                loop_max = 0;
+                loop_win = web_loop_now;
+            }
+        }
         web_loop_last = web_loop_now;
         //HSTX映像チェーンの自己修復 (timer()が停止検知したときのみ動く)
         hstx_selfheal_tick();

@@ -17,6 +17,13 @@ int i2c0_init() {
     return 0;
 }
 
+//クロック変更後にI2Cのボーレートを再設定する (video_switch_modeから呼ぶ):
+//i2c_initは呼出時のclk_sysからdividerを計算するため、SWITCHによるクロック切替後に
+//再設定しないとバス速度がクロックに比例して変動する (HDMIの270MHzでは685kHz超え)
+void i2c_reconfig() {
+    i2c_init(i2c_default, i2c_baudrate);
+}
+
 // 0:success 1:io error 2:parm error
 //readのときwritemode=1
 INLINE int IJB_i2c(uint8 writemode, uint16* param) {

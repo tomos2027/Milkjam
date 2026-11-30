@@ -25,6 +25,11 @@
 #define OLED_FONT_COUNT 5
 #define OLED_DEFAULT_FONT 2 // 8x13標準 (padのDEFAULT_FONT_INDEX準拠)
 static bool oled_ok = false;
+
+//診断: メインループ最大停滞 (ms) とタイマー割込み最大処理時間 (µs) の直近1秒値
+//(キー入力のもたつきの原因切り分け用。main.cとinit.hのtimer()が更新、OLEDに表示)
+static volatile uint32_t iotpad_diag_loop_ms = 0;
+static volatile uint32_t iotpad_diag_isr_us = 0;
 static bool oled_direct = false;
 static int  oled_font_index = OLED_DEFAULT_FONT;
 static int  oled_cursor_x = 0, oled_cursor_y = 0;
@@ -281,6 +286,8 @@ static void oled_update_display() {
         oled_linef(4, "RTC:%d DS:%d", rtc_ok ? 1 : 0, ds18b20_enabled ? 1 : 0);
         break;
     }
+    //診断行: メインループ最大停滞 (ms) とタイマー割込み最大時間 (µs) — もたつき切り分け用
+    oled_linef(5, "L:%ums T:%uus", (unsigned)iotpad_diag_loop_ms, (unsigned)iotpad_diag_isr_us);
     if (oled_defer_send) {
         //定期更新: 分割送信を開始 (毎ループのoled_flush_pumpで送り切る)
         oled_defer_send = false;
