@@ -392,7 +392,11 @@ void iotpad_cyw43_reapply_clock() {
     cyw43_set_pio_clkdiv_int_frac8(div_int, div_frac8);
     cyw43_div_clock_hz = clk;
     //稼働中のSMへも適用する (setterは次回SM初期化時にしか反映されないため):
-    //WL_CLOCK (GP29) をサイドセットするSMを探してCLKDIVを書き換える
+    //WL_CLOCK (GP29) をサイドセットするSMを探してCLKDIVを書き換える。
+    //※cyw43ロックを取得してから適用する (トランザクション中のCLKDIV書き換えと
+    // カウンタリスタートはSPIビットストリームを壊しチップのプロトコル状態を
+    // 崩すため。ロック中は転送が完了してSMがアイドル状態であることが保証される)
+    cyw43_arch_lwip_begin();
     PIO pio = gpio_get_function(CYW43_DEFAULT_PIN_WL_CLOCK) == GPIO_FUNC_PIO1 ? pio1 : pio0;
     for (uint sm = 0; sm < NUM_PIO_STATE_MACHINES; sm++) {
         //PINCTRLレジスタを直接読み、WL_CLOCK (GP29) をサイドセットするSMを探す
@@ -403,6 +407,7 @@ void iotpad_cyw43_reapply_clock() {
             break;
         }
     }
+    cyw43_arch_lwip_end();
 }
 
 //WiFi管理の定期処理 (main()のループから呼ぶ — メインスレッド限定!)

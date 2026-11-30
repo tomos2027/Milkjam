@@ -441,11 +441,12 @@ void video_switch_mode(uint8_t mode) {
     } else {
         set_sys_clock_khz(VIDEO_BIT_CLK_KHZ, true);
     }
+    restore_interrupts(save);//割り込み禁止区間は最小にする (NTSCの走査線更新が遅れるため)
     //CYW43 (WiFi) のPIO SPI分周比を新しいクロックに合わせ直す (固定のままだと
     //SPI速度がクロックに比例して変動し、270MHzでは規格速度を超えてエラー復旧が
-    //core0を圧迫してキー入力がもたつく)
+    //core0を圧迫してキー入力がもたつく)。※割込み許可後 (cyw43ロック取得して安全な
+    //タイミング) に適用する: 割込み禁止中にCLKDIVを書き換えると動作中のSPI転送を壊す
     iotpad_cyw43_reapply_clock();
-    restore_interrupts(save);//割り込み禁止区間は最小にする (NTSCの走査線更新が遅れるため)
     set_uart_bps();
     io_reconfig_pwm();
     sd_reconfig_spi();//SD使用中ならSPI1のbaudを新しいクロックに合わせ直す
