@@ -29,6 +29,13 @@ static inline int video_clock_is_ntsc() {
 //NTSC (GP3) は排他ピンではないため常に切替可能
 uint8_t lcd_enabled = 0;
 
+//フラッシュ書込後の次回DVI開始時にDMAブロック全体をリセットする指示
+//(フラッシュ書込 (SAVE/KBD/設定保存) の後はDMA完了割込みが再開しないことがあるため。
+// 通常の起動/SWITCHでは設定しない: 稼働中のCYW43等のDMA転送を破壊し、
+// ドライバのエラー復旧処理がcore0を消費してキー入力がもたつくため。
+// hstx_dvi.hが消費する。storage.h等より前にincludeする必要があるためここで定義)
+static volatile bool hstx_block_reset_pending = false;
+
 void video_switch_mode(uint8_t mode);//init.hで定義
 void ntsc_init();//init.hで定義
 //HDMI (DVI) バックエンドの初期化・開始・停止・状態取得 (init.hで定義、HSTX/PicoDVIを切替える)

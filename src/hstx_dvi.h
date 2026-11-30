@@ -175,14 +175,22 @@ static void hstx_do_start() {
                     CLOCKS_CLK_HSTX_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS,
                     clock_get_hz(clk_sys),
                     HSTX_PIXEL_CLOCK_HZ);
-    //HSTXブロックに加えDMAブロック全体もリセットして既知の状態から設定し直す
-    //(停止後の再開始・SLEEP復帰対策に加え、フラッシュ書込 (SAVE/KBD/設定保存) の後は
-    // DMA完了割込みが再開しないことがあり、チャンネル再設定だけでは復旧しないため。
-    // RP2350のHSTX実装で同現象を確認済みの実装と同一の対策。
-    // DMAブロックのリセットはCYW43等の他チャネルの設定も消すが、それらは転送のたびに
-    // dma_channel_configureし直すため自動復旧する)
-    reset_block(RESETS_RESET_DMA_BITS | RESETS_RESET_HSTX_BITS);
-    unreset_block_wait(RESETS_RESET_DMA_BITS | RESETS_RESET_HSTX_BITS);
+    //HSTXブロックは常にリセットして既知の状態から設定し直す (停止後の再開始・SLEEP復帰対策)。
+    //DMAブロック全体のリセットはフラッシュ書込を伴う開始のときだけ行う:
+    //フラッシュ書込 (SAVE/KBD/設定保存) の後はDMA完了割込みが再開しないことがあり、
+    //チャンネル再設定だけでは復旧しないため (RP2350のHSTX実装で同現象を確認済みの実装と
+    //同一の対策)。通常の起動/SWITCHではDMAブロックをリセットしない — リセットはCYW43等の
+    //稼働中DMA転送を破壊し、ドライバのエラー復旧処理がcore0を消費してキー入力がもたつく
+    //(フラッシュ書込直後は割込み禁止区間のため転送が途切れておらず破壊も起きない)
+    if (hstx_block_reset_pending) {
+        hstx_block_reset_pending = false;
+        __dmb();
+        reset_block(RESETS_RESET_DMA_BITS | RESETS_RESET_HSTX_BITS);
+        unreset_block_wait(RESETS_RESET_DMA_BITS | RESETS_RESET_HSTX_BITS);
+    } else {
+        reset_block_num(RESET_HSTX);
+        unreset_block_num_wait_blocking(RESET_HSTX);
+    }
 
     //TMDSエンコーダを4bppグレースケール用に設定 (全レーン4bit入力、NBITS=3/ROT=28で
     //1ワード=8ピクセルを下位ビットから消費する)。白 (0xF) はTMDS 0xF0 (94%白)、黒 (0x0) はTMDS 0x00
@@ -426,7 +434,10 @@ bool hstx_selfheal_tick() {
     //DMAチャンネル確保は起動時のまま有効なのでcore1のエントリだけをやり直す
     hstx_dvi_initialized = true;
     multicore_launch_core1(hstx_core1_main);
-    //START (タイムアウト付き: core1が応答しなくてもcore0を止めない)
+    //START (チェーンが死んでいる状態からの復旧のためDMAブロック全体をリセットする)
+    hstx_block_reset_pending = true;
+    __dmb();
+    //タイムアウト付き: core1が応答しなくてもcore0を止めない
     if (!hstx_send_cmd(HSTX_CORE_CMD_START)) {
         dbg_str("[C0] selfheal start fail\r\n");
         return false;

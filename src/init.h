@@ -305,6 +305,8 @@ void save_video_mode_config(uint8_t mode) {
         int save = save_and_disable_interrupts();
         flash_range_erase(offset, FLASH_SECTOR_SIZE);
         flash_range_program(offset, tflash, FLASH_SECTOR_SIZE);
+        //フラッシュ書込後はDMA完了割込みが再開しないことがあるため次回開始時にDMAブロックをリセットする
+        hstx_block_reset_pending = true;
         restore_interrupts(save);
         if (active) {
             //再開は割込み復帰後に行う (開始処理が割込みを必要とする実装になっても安全なように)

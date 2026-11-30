@@ -51,6 +51,8 @@ static int IJB_save(int n, uint8* list, int size) {
             int save = save_and_disable_interrupts();
             flash_range_erase(offset, FLASH_SECTOR_SIZE);
             flash_range_program(offset, list, FLASH_SECTOR_SIZE);
+            //フラッシュ書込後はDMA完了割込みが再開しないことがあるため次回開始時にDMAブロックをリセットする
+            hstx_block_reset_pending = true;
             if (active) {
                 video_on();
             }
