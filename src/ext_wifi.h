@@ -375,7 +375,7 @@ void iotpad_wifi_bootinit() {
 //core0を圧迫してキー入力がもたついていた (SDKのcyw43_driver.hにも「system clockを
 //変えた場合はdividerの調整が必要」と記載がある)。起動時のSPI速度を維持するように
 //dividerを再計算して適用する (video_switch_modeからクロック変更のたびに呼ぶ)
-static uint32_t cyw43_div_clock_hz = 0;//現在のdividerが対応するclk_sys (0=未記録)
+static uint32_t cyw43_div_clock_hz = 0;//divider=2で動作していた起動時のclk_sys (0=未記録)
 void iotpad_cyw43_reapply_clock() {
     if (!iotpad_wifi_started) return;
     uint32_t clk = clock_get_hz(clk_sys);
@@ -384,13 +384,15 @@ void iotpad_cyw43_reapply_clock() {
         return;
     }
     if (clk == cyw43_div_clock_hz) return;
-    //divider = 2 × 新clk / 基準clk (8.8固定小数点。起動時 divider=2、SPI速度=基準clk/4を維持)
+    //divider = 2 × clk / 起動時clk (8.8固定小数点。どのクロックでも
+    //SPI速度を起動時 (divider=2のとき) と同一に保つ。
+    //※基準は起動時クロックのまま更新しない (更新すると切替を重ねるたびに
+    // dividerが累積誤差を起こし、往復後にSPI速度が規格を超える)
     uint32_t d88 = (uint32_t)(((uint64_t)clk * 2 * 256 + cyw43_div_clock_hz / 2) / cyw43_div_clock_hz);
     uint32_t div_int = d88 >> 8;
     uint8_t div_frac8 = (uint8_t)(d88 & 0xFF);
     if (div_int == 0) { div_int = 1; div_frac8 = 0; }
     cyw43_set_pio_clkdiv_int_frac8(div_int, div_frac8);
-    cyw43_div_clock_hz = clk;
     //稼働中のSMへも適用する (setterは次回SM初期化時にしか反映されないため):
     //WL_CLOCK (GP29) をサイドセットするSMを探してCLKDIVを書き換える。
     //※cyw43ロックを取得してから適用する (トランザクション中のCLKDIV書き換えと

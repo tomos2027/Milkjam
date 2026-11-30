@@ -80,13 +80,17 @@ int main() {
             static uint32_t loop_max = 0, loop_win = 0;
             if (web_loop_now - web_loop_last > loop_max) loop_max = web_loop_now - web_loop_last;
             if (web_loop_now - loop_win >= 1000) {
+                //L = メインループ周回時間の最大値 (ループ停滞そのもの)。
+                //タグ = 最悪セクション (ループ内の各処理の最大。割込みによる
+                //先取り時間はセクションに含まれないため、Lが大きくてもタグが
+                //小さい場合は割込み (is=タイマー/CYW43非同期処理) が原因)
                 uint32_t worst = iotpad_diag_isr_us;
                 int worst_idx = -1;
                 for (int i = 0; i < 10; i++) {
                     if (iotpad_diag_sec_max[i] > worst) { worst = iotpad_diag_sec_max[i]; worst_idx = i; }
                     iotpad_diag_sec_max[i] = 0;
                 }
-                iotpad_diag_loop_ms = worst / 1000;
+                iotpad_diag_loop_ms = loop_max;
                 iotpad_diag_worst_idx = (int8_t)worst_idx;
                 loop_max = 0;
                 loop_win = web_loop_now;

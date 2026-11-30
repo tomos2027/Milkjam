@@ -316,7 +316,7 @@ static void oled_update_display() {
         //最悪セクション名を付けて表示 (例: L1000tu = tuh_taskが1秒ブロック)
         char diag[16];
         const char* tag = iotpad_diag_worst_idx >= 0 ? iotpad_diag_sec_name[iotpad_diag_worst_idx] : "is";
-        snprintf(diag, sizeof diag, "L%u%s", (unsigned)iotpad_diag_loop_ms, tag);
+        snprintf(diag, sizeof diag, "L%ums%s", (unsigned)iotpad_diag_loop_ms, tag);
         int dw = oled_draw_str(OLED_WIDTH, oled_line_y(0), diag) - OLED_WIDTH;
         oled_draw_str(OLED_WIDTH - WIFI_ICON_W - 2 - dw - 3, oled_line_y(0), diag);
     }
