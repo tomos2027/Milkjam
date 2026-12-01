@@ -219,11 +219,18 @@ static void __not_in_flash_func(render_ij)(uint16_t *w, int l)
     int fontline = (z < 8) ? z : 7;
 
     if (zoom == 1) {
+        /* 9本目の走査線 (tl=8) は文字を一切描かない (背景のみ)。
+           8ラインフォントを9走査線に引き伸ばす際の最下段複製が、
+           最終行では画面最下端 (215ライン目) に文字の底辺として映り込み、
+           インターレースの半ラインオフセットでテキストの下に離れた
+           横線として見えるため。8ライン+1ライン空白の行間になる */
+        int blank_line = (tl == NTSCV_IJ_LINES_PER_ROW - 1);
         for (int i = 0; i < NTSCV_IJ_COLS; i++) {
-            uint8_t bits = ntscv_font[code[i] * 8 + fontline];
+            uint8_t bits = blank_line ? 0 : ntscv_font[code[i] * 8 + fontline];
             uint8_t a = attr[i];
             if (a & NTSCV_IJ_ATTR_INVERT) bits = ~bits;
-            if (a & NTSCV_IJ_ATTR_CURSOR) bits ^= ntscv_ij_cursor_xor;
+            /* カーソルも8ラインフォント内に留める */
+            if ((a & NTSCV_IJ_ATTR_CURSOR) && !blank_line) bits ^= ntscv_ij_cursor_xor;
             uint8_t mask = ij_extra_mask;
             for (int j = 0; j < 8; j++) {
                 uint16_t s = (bits & 0x80) ? NTSCV_LEVEL_WHITE : NTSCV_LEVEL_BLACK;
@@ -238,11 +245,13 @@ static void __not_in_flash_func(render_ij)(uint16_t *w, int l)
     }
     int ndots = 8 >> zsh;        /* このセルが担当するグリフ列数 */
     int dotw = 20 >> (3 - zsh);  /* 1ドットのサンプル幅: zoom 2→5, 4→10, 8→20 */
+    int blank_line = (tl == NTSCV_IJ_LINES_PER_ROW - 1); /* 9本目の走査線は背景のみ (上記と同じ理由) */
     for (int i = 0; i < NTSCV_IJ_COLS; i++) {
-        uint8_t bits = ntscv_font[code[i] * 8 + fontline];
+        uint8_t bits = blank_line ? 0 : ntscv_font[code[i] * 8 + fontline];
         uint8_t a = attr[i];
         if (a & NTSCV_IJ_ATTR_INVERT) bits = ~bits;
-        if (a & NTSCV_IJ_ATTR_CURSOR) bits ^= ntscv_ij_cursor_xor;
+        /* 拡大時もカーソルは8ラインフォント内に留める */
+        if ((a & NTSCV_IJ_ATTR_CURSOR) && !blank_line) bits ^= ntscv_ij_cursor_xor;
         bits <<= (i & (zoom - 1)) * ndots; /* セル列位置が担当するグリフ断片 */
         uint16_t s_last = NTSCV_LEVEL_BLACK;
         for (int j = 0; j < ndots; j++) {
@@ -301,6 +310,8 @@ static void __not_in_flash_func(render_ij_color)(uint16_t *w, int l)
     int row = ij_row_of_line[l];
     int tl = l - row * NTSCV_IJ_LINES_PER_ROW;
     int fontline = (tl < 8) ? tl : 7; /* 9走査線 → 8ラインフォント (zoom=1固定) */
+    /* 9本目の走査線 (tl=8) は文字を描かない (render_ijと同じ理由) */
+    int blank_line = (tl == NTSCV_IJ_LINES_PER_ROW - 1);
     const uint8_t *code = ntscv_vram_codes + row * NTSCV_IJ_COLS;
     const uint8_t *attr = ntscv_vram_attrs + row * NTSCV_IJ_COLS;
     for (int i = 0; i < NTSCV_IJ_COLS; i++) {
@@ -309,7 +320,7 @@ static void __not_in_flash_func(render_ij_color)(uint16_t *w, int l)
         /* 文字ドット = 前景色 (暗位相持ち上げ)、背景ドット = 背景色 (生) */
         const uint16_t *fg = ij_color_run[0][a & 15][pi];
         const uint16_t *bg = ij_color_run[1][(a >> 4) & 15][pi];
-        uint8_t bits = ntscv_font[code[i] * 8 + fontline];
+        uint8_t bits = blank_line ? 0 : ntscv_font[code[i] * 8 + fontline];
         /* カーソルセル: 単色モードと同じXORマスクで反転する
            (文字ドットと背景ドットの役割が入れ替わり、反転ブロックになる) */
         if ((int)(row * NTSCV_IJ_COLS + i) == ntscv_ij_cursor_cell)
