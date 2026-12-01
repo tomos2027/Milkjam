@@ -275,6 +275,7 @@ static bool iotpad_wifi_ensure_init() {
     if (iotpad_wifi_started) return true;
     if (cyw43_arch_init()) return false;
     iotpad_wifi_started = true;
+    iotpad_cyw43_reapply_clock();//遅延初期化時も現在のクロックに合わせる
     iotpad_wifi_update_status_led(false);
     return true;
 }
@@ -369,30 +370,23 @@ void iotpad_wifi_bootinit() {
 }
 
 //sysクロック変更後にCYW43 (WiFi) のPIO SPI分周比を再調整する
-//SWITCHコマンドはsysクロックを切替える (NTSC/WEB=157.5MHz、DVI/TFT=270MHz) が、
-//CYW43との通信はPIO (固定divider=2) で行われSPI速度がクロックに比例するため、
-//270MHzではSPIが規格速度 (約33MHz) を大きく超え、転送エラーとドライバのエラー復旧が
-//core0を圧迫してキー入力がもたついていた (SDKのcyw43_driver.hにも「system clockを
-//変えた場合はdividerの調整が必要」と記載がある)。起動時のSPI速度を維持するように
-//dividerを再計算して適用する (video_switch_modeからクロック変更のたびに呼ぶ)
-static uint32_t cyw43_div_clock_hz = 0;//divider=2で動作していた起動時のclk_sys (0=未記録)
+//CYW43との通信はPIOで行われ、SPI速度は clk_sys/(2×divider) に比例する。
+//SWITCHによるsysクロック切替 (NTSC/WEB=157.5MHz、DVI/TFT=270MHz) でも、
+//常に規格内の安全な速度 (31.25MHz) になるようにdividerを再計算する。
+//「起動時と同じクロックなら早期return」しないため、HDMI→NTSCの復帰でも必ず適用される
+#define CYW43_TARGET_SPI_HZ 31250000u
+static uint32_t cyw43_last_clk_hz = 0;//最後にdividerを適用したclk_sys (0=未適用)
 void iotpad_cyw43_reapply_clock() {
     if (!iotpad_wifi_started) return;
     uint32_t clk = clock_get_hz(clk_sys);
-    if (cyw43_div_clock_hz == 0) {
-        cyw43_div_clock_hz = clk;//初回 (cyw43_arch_init直後) は基準を記録するだけ
-        return;
-    }
-    if (clk == cyw43_div_clock_hz) return;
-    //divider = 2 × clk / 起動時clk (8.8固定小数点。どのクロックでも
-    //SPI速度を起動時 (divider=2のとき) と同一に保つ。
-    //※基準は起動時クロックのまま更新しない (更新すると切替を重ねるたびに
-    // dividerが累積誤差を起こし、往復後にSPI速度が規格を超える)
-    uint32_t d88 = (uint32_t)(((uint64_t)clk * 2 * 256 + cyw43_div_clock_hz / 2) / cyw43_div_clock_hz);
+    if (clk == cyw43_last_clk_hz) return;
+    //divider = clk_sys / (2 × 31.25MHz) (8.8固定小数点、四捨五入)
+    uint32_t d88 = (uint32_t)(((uint64_t)clk * 128 + CYW43_TARGET_SPI_HZ / 2) / CYW43_TARGET_SPI_HZ);
     uint32_t div_int = d88 >> 8;
     uint8_t div_frac8 = (uint8_t)(d88 & 0xFF);
     if (div_int == 0) { div_int = 1; div_frac8 = 0; }
     cyw43_set_pio_clkdiv_int_frac8(div_int, div_frac8);
+    cyw43_last_clk_hz = clk;
     //稼働中のSMへも適用する (setterは次回SM初期化時にしか反映されないため):
     //WL_CLOCK (GP29) をサイドセットするSMを探してCLKDIVを書き換える。
     //※cyw43ロックを取得してから適用する (トランザクション中のCLKDIV書き換えと
