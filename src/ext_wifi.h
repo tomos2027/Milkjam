@@ -371,17 +371,18 @@ void iotpad_wifi_bootinit() {
 
 //sysクロック変更後にCYW43 (WiFi) のPIO SPI分周比を再調整する
 //CYW43との通信はPIOで行われ、SPI速度は clk_sys/(2×divider) に比例する。
-//SWITCHによるsysクロック切替 (NTSC/WEB=157.5MHz、DVI/TFT=270MHz) でも、
-//常に規格内の安全な速度 (31.25MHz) になるようにdividerを再計算する。
-//「起動時と同じクロックなら早期return」しないため、HDMI→NTSCの復帰でも必ず適用される
-#define CYW43_TARGET_SPI_HZ 31250000u
+//HDMIでもたつきが改善した時点と同じ速度 (divider=2 @157.5MHz、約39.4MHz) を基準に、
+//クロックが変わってもその速度を維持する。
+//「最後に適用したクロック」は起動時基準とは別に保持するため、HDMI→NTSCの復帰や
+//直接HDMI起動でも必ず正しいdividerを適用できる
+#define CYW43_BASE_CLK_HZ 157500000u
 static uint32_t cyw43_last_clk_hz = 0;//最後にdividerを適用したclk_sys (0=未適用)
 void iotpad_cyw43_reapply_clock() {
     if (!iotpad_wifi_started) return;
     uint32_t clk = clock_get_hz(clk_sys);
     if (clk == cyw43_last_clk_hz) return;
-    //divider = clk_sys / (2 × 31.25MHz) (8.8固定小数点、四捨五入)
-    uint32_t d88 = (uint32_t)(((uint64_t)clk * 128 + CYW43_TARGET_SPI_HZ / 2) / CYW43_TARGET_SPI_HZ);
+    //divider = 2 × clk_sys / 基準clk (8.8固定小数点、四捨五入)
+    uint32_t d88 = (uint32_t)(((uint64_t)clk * 2 * 256 + CYW43_BASE_CLK_HZ / 2) / CYW43_BASE_CLK_HZ);
     uint32_t div_int = d88 >> 8;
     uint8_t div_frac8 = (uint8_t)(d88 & 0xFF);
     if (div_int == 0) { div_int = 1; div_frac8 = 0; }
