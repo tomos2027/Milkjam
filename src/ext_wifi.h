@@ -399,14 +399,34 @@ void iotpad_cyw43_reapply_clock() {
     // カウンタリスタートはSPIビットストリームを壊しチップのプロトコル状態を
     // 崩すため。ロック中は転送が完了してSMがアイドル状態であることが保証される)
     cyw43_arch_lwip_begin();
-    PIO pio = gpio_get_function(CYW43_DEFAULT_PIN_WL_CLOCK) == GPIO_FUNC_PIO1 ? pio1 : pio0;
-    for (uint sm = 0; sm < NUM_PIO_STATE_MACHINES; sm++) {
-        //PINCTRLレジスタを直接読み、WL_CLOCK (GP29) をサイドセットするSMを探す
-        uint pinctrl = pio->sm[sm].pinctrl;
-        if (((pinctrl >> PIO_SM0_PINCTRL_SIDESET_BASE_LSB) & 0x1f) == CYW43_DEFAULT_PIN_WL_CLOCK) {
-            pio_sm_set_clkdiv(pio, sm, (float)d88 / 256.0f);
-            pio_sm_clkdiv_restart(pio, sm);
-            break;
+    //WL_CLOCK (GP29) が属するPIOインスタンスをGPIO機能から特定する。
+    //RP2350にはPIO0/1/2の3つがあり、pio_claim_free_sm_and_add_program_for_gpio_rangeは
+    //番号の大きいPIOから割り当てるため、CYW43は通常PIO2を使う。
+    //(以前はpio0/pio1しか見ておらず、PIO2のCYW43へdividerが適用されていなかった)
+    int pio_num;
+    switch (gpio_get_function(CYW43_DEFAULT_PIN_WL_CLOCK)) {
+        case GPIO_FUNC_PIO0: pio_num = 0; break;
+        case GPIO_FUNC_PIO1: pio_num = 1; break;
+#ifdef PICO_RP2350
+        case GPIO_FUNC_PIO2: pio_num = 2; break; //RP2350にはPIO2もある (RP2040にはない)
+#endif
+        default: pio_num = -1; break;
+    }
+    if (pio_num >= 0) {
+        PIO pio = pio_get_instance((uint)pio_num);
+        for (uint sm = 0; sm < NUM_PIO_STATE_MACHINES; sm++) {
+            //PINCTRLレジスタを直接読み、WL_CLOCK (GP29) をサイドセットするSMを探す
+            uint pinctrl = pio->sm[sm].pinctrl;
+            if (((pinctrl >> PIO_SM0_PINCTRL_SIDESET_BASE_LSB) & 0x1f) == CYW43_DEFAULT_PIN_WL_CLOCK) {
+                pio_sm_set_clkdiv(pio, sm, (float)d88 / 256.0f);
+                pio_sm_clkdiv_restart(pio, sm);
+                char dbg[48];
+                snprintf(dbg, sizeof dbg, "PW: clk=%lu div=%u.%02u pio%d sm%u\n",
+                         (unsigned long)clk, (unsigned)div_int, (unsigned)((d88 & 0xFF) * 100 / 256),
+                         pio_num, (unsigned)sm);
+                iotpad_dbg_str(dbg);
+                break;
+            }
         }
     }
     cyw43_arch_lwip_end();
