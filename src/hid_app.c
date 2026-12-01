@@ -172,6 +172,8 @@ void toggle_kana_mode() {
 
 static void process_kbd_report(hid_keyboard_report_t const* report) {
     static uint8_t last_keycode = 0;
+    //USBキーレポートがtuh_taskで処理された時刻 (キー取出しまでの区間測定の起点)
+    kbd_diag_rx_us = time_us_32();
 
     //------------- example code ignore control (non-printable) key affects -------------//
     if (is_deep_sleeping) {

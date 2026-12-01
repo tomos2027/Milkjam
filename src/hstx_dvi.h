@@ -155,6 +155,15 @@ void __not_in_flash_func(hstx_dma_irq)() {
         ch->read_addr = (uintptr_t)&framebuf[(active_line >> 1) * FRAME_BYTES_PER_LINE];
         ch->transfer_count = FRAME_BYTES_PER_LINE / 4;
         hstx_vactive_cmdlist_posted = false;
+        //エコーで更新された行が実際に走査された時刻を記録する (表示側遅延の実測用)
+        if (kbd_diag_echo_pending) {
+            int logical_line = active_line >> 1;
+            if (logical_line >= kbd_diag_echo_top && logical_line < kbd_diag_echo_bottom) {
+                uint32_t dt = time_us_32() - kbd_diag_echo_us;
+                if (dt > kbd_diag_echo_to_scan_max_us) kbd_diag_echo_to_scan_max_us = dt;
+                kbd_diag_echo_pending = 0;
+            }
+        }
         if ((active_line & 1) == 0) {
             _g.linecnt++;
         }

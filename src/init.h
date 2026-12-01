@@ -634,6 +634,9 @@ bool timer(repeating_timer_t* rt) {
     watchdog_update();//ウォッチドッグをfeedする (core0が固まったら自動再起動)
     psg_tick();
     set_tone();
+    //USB処理を表示更新より先に行う (表示更新の完了を待ってキーレポートが
+    //遅れるのを防ぐ。キーはkeybufに入るだけなので、表示より先で問題ない)
+    tuh_task();
     if (video_active()) {
         if (video_clock_is_ntsc()) {
             //NTSC整合性チェック (診断用): メモリ破壊を検知したらエラー番号を画面に表示し、以降の通常画面更新を止める
@@ -722,7 +725,9 @@ bool timer(repeating_timer_t* rt) {
 #endif
         }
     }
-    //診断: 割込み処理時間の最大値を1秒ごとに公開 (OLEDに表示)
+    //診断: 割込み処理時間の最大値を1秒ごとに公開 (OLEDに表示)。
+    //表示更新+USB処理の両方を含める (以前はUSB処理より前で測っており、
+    //USB側の遅延が測定から抜けていた)
     {
         uint32_t dur = time_us_32() - isr_t0;
         static uint32_t isr_max = 0;
@@ -734,7 +739,6 @@ bool timer(repeating_timer_t* rt) {
     }
     //中でsleep_ms()が呼ばれたときに止まるので、本来タイマーの中でtuh_task()を呼び出してはいけないが、なぜかPicoDVIを動かしていると止まらない
     //pico-sdk/lib/tinyusb/src/osal/osal_pico.h　のosal_task_delay()のsleepをwhileループに置き換えるとPicoDVIなしで一応解決する
-    tuh_task();
     putc_long_press_key();
     //PICO2内蔵LED (CYW43経由) の診断表示: 通常は約1Hzで点滅、エラー検知時は常時点灯、
     //NTSCメモリ破壊検知時は高速点滅。点滅が止まっていたらcore0が固まっている (ウォッチドッグが8秒後に再起動)

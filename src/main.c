@@ -92,6 +92,22 @@ int main() {
                 }
                 iotpad_diag_loop_ms = loop_max;
                 iotpad_diag_worst_idx = (int8_t)worst_idx;
+                //キー入力レイテンシの区間別最大値をUARTに出力する (OLEDには出さない)。
+                //u=USBレポート処理→key_getKey (ms)、p=key_getKey→screen_putc (µs)、
+                //s=screen_putc→HSTX行走査 (µs)、i=タイマー全処理 (µs)
+                if (kbd_diag_activity) {
+                    char dbg[96];
+                    snprintf(dbg, sizeof dbg, "K u%lums p%luus s%luus i%luus\n",
+                             (unsigned long)(kbd_diag_rx_to_pop_max_us / 1000),
+                             (unsigned long)kbd_diag_pop_to_echo_max_us,
+                             (unsigned long)kbd_diag_echo_to_scan_max_us,
+                             (unsigned long)iotpad_diag_isr_us);
+                    iotpad_dbg_str(dbg);
+                }
+                kbd_diag_rx_to_pop_max_us = 0;
+                kbd_diag_pop_to_echo_max_us = 0;
+                kbd_diag_echo_to_scan_max_us = 0;
+                kbd_diag_activity = 0;
                 loop_max = 0;
                 loop_win = web_loop_now;
             }
@@ -126,6 +142,24 @@ int main() {
             }
             _g.screen_insertmode = key_flg.insert;
             screen_putc(ch);
+            //キー取出し→エコーと、エコー→行走査の区間を測定する
+            uint32_t echo_now = time_us_32();
+            uint32_t echo_dt = echo_now - kbd_diag_pop_us;
+            if (echo_dt > kbd_diag_pop_to_echo_max_us) kbd_diag_pop_to_echo_max_us = echo_dt;
+            if (video_output_mode == VIDEO_MODE_DVI && dvi_backend_active()) {
+                if (!kbd_diag_echo_pending) {
+                    int row_h = FONT_SIZE << _g.screen_big;
+                    int top = MARGIN_HEIGHT + _g.cursory * row_h;
+                    if (top >= 0 && top + row_h <= FRAME_MAX_HEIGHT) {
+                        kbd_diag_echo_top = top;
+                        kbd_diag_echo_bottom = top + row_h;
+                        kbd_diag_echo_us = echo_now;
+                        kbd_diag_echo_pending = 1;
+                    }
+                }
+            } else {
+                kbd_diag_echo_pending = 0; //DVI以外では行走査測定を持ち越さない
+            }
             if (ch == RETURN) {
                 uint8* s = screen_gets();
                 if (*s == '\'') { // 1.1b14
@@ -146,15 +180,16 @@ int main() {
                 }
                 break; //RETURN後は残りの定期処理を実行してから次の周期へ
             }
-            if (any_key && video_output_mode == VIDEO_MODE_DVI && dvi_backend_active()) {
-                //HDMI: 入力エコーを同フレームで表示する (60Hzタイマーの次の全面コピーを待つと
-                //表示が1フレーム遅れて感じるため、カーソル行の走査線のみ即時再描画する)
-                int row_h = FONT_SIZE << _g.screen_big;
-                int top = MARGIN_HEIGHT + _g.cursory * row_h;
-                if (top >= 0 && top + row_h <= FRAME_MAX_HEIGHT) {
-                    for (int sl = top; sl < top + row_h; sl++) {
-                        vram_to_framebuf_scanline(sl, _g.cursorflg);
-                    }
+        }
+        if (any_key && video_output_mode == VIDEO_MODE_DVI && dvi_backend_active()) {
+            //HDMI: 入力エコーを同フレームで表示する (60Hzタイマーの次の全面コピーを待つと
+            //表示が1フレーム遅れて感じるため、カーソル行の走査線のみ即時再描画する)。
+            //再描画は文字ごとではなくループ1周につき1回に集約し、滞留時の負荷を抑える
+            int row_h = FONT_SIZE << _g.screen_big;
+            int top = MARGIN_HEIGHT + _g.cursory * row_h;
+            if (top >= 0 && top + row_h <= FRAME_MAX_HEIGHT) {
+                for (int sl = top; sl < top + row_h; sl++) {
+                    vram_to_framebuf_scanline(sl, _g.cursorflg);
                 }
             }
         }

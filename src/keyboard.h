@@ -14,6 +14,20 @@
 
 volatile static char* keybuf = (char*)(ram + (OFFSET_RAM_KEYBUF + 1));
 struct keyflg_def key_flg;
+
+//キー入力レイテンシの区間別測定 (診断用、OLEDには表示せずUARTに出力)。
+//rx: TinyUSBのキーレポート処理時刻、pop: key_getKeyで取り出した時刻、
+//echo: screen_putcで画面へ反映した時刻。HSTXは行走査時刻と比較する。
+static volatile uint32_t kbd_diag_rx_us = 0;
+static volatile uint32_t kbd_diag_pop_us = 0;
+static volatile uint32_t kbd_diag_rx_to_pop_max_us = 0;
+static volatile uint32_t kbd_diag_pop_to_echo_max_us = 0;
+static volatile uint32_t kbd_diag_echo_us = 0;
+static volatile int kbd_diag_echo_pending = 0;
+static volatile int kbd_diag_echo_top = 0;
+static volatile int kbd_diag_echo_bottom = 0;
+static volatile uint32_t kbd_diag_echo_to_scan_max_us = 0;
+static volatile uint8_t kbd_diag_activity = 0;
 extern uint8_t keycode2ascii[128][4];
 static int uart_baudrate = UART_DEFAULT_BPS;
 static uint8_t tflash[FLASH_SECTOR_SIZE];//フラッシュの中身の一部を書き換えてから書き戻すための一時変数、トップレベルで宣言しておかないと画面の描画が止まる？
@@ -126,6 +140,12 @@ int key_getKey() {
     for (uint8 i = 0; i < *keybuf; i++)
         keybuf[i + 1] = keybuf[i + 2];
     restore_interrupts(save);
+    //キー取出し時刻と、直近のUSBレポート処理からの経過時間を記録する
+    uint32_t now = time_us_32();
+    kbd_diag_pop_us = now;
+    uint32_t dt = now - kbd_diag_rx_us;
+    if (dt > kbd_diag_rx_to_pop_max_us) kbd_diag_rx_to_pop_max_us = dt;
+    kbd_diag_activity = 1;
     return res;
 }
 
