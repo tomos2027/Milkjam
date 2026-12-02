@@ -42,11 +42,11 @@ extern "C" {
 /*--- S_D: 525ライン真インターレース (現行) ---*/
 /* システムクロック157.5MHz (set_sys_clock_khz(157500)。元ドライバと同一)、
    PWM周期11サイクル → サンプルレート14.31818MHz (色信号は1周期4サンプル構成)。
-   1走査線908サンプル (9988サイクル = 63.4286µs)、1フレーム525ライン
+   1走査線909サンプル (9999サイクル = 63.4857µs)、1フレーム525ライン
    (262.5ライン×2フィールド = 真のNTSCインターレース: フィールド2の同期系は
    半ライン (454サンプル) 遅れ。デインターレーサがフィールドパリティを
    判定でき、液晶TVの1ライン上下揺れ/ボブ反転がなくなる)。
-   フィールド周期 = 262.5×9988/157500000 = 16646.8µs = 60.0716Hz。
+   フィールド周期 = 262.5×9999/157500000 = 16665.0µs = 60.0057Hz。
      固定60Hzパネルの液晶TV/キャプチャは入力に同期しないため、フィールドレートが
      60Hzからずれるとリフレッシュ境界が「薄い線」として画面内を滑る (うなり)。
      60.0716Hzのうなりは0.0716Hz=約14秒周期。
@@ -140,9 +140,9 @@ extern "C" {
 #define NTSCV_FIELD_ACTIVE_LINES 216   /* 有効映像 = 216ライン                     */
 
 #define NTSCV_PWM_WRAP        10        /* wrap+1 = 11サイクル = 1サンプル */
-#define NTSCV_SAMPLES_PER_LINE 908      /* 908サンプル = 9988サイクル = 63.483us/line */
+#define NTSCV_SAMPLES_PER_LINE 909      /* 909サンプル = 9999サイクル = 63.4857us/line */
 #define NTSCV_CHUNK_LINES 2             /* 1DMA転送=2走査線 (再arm期限127µs) */
-#define NTSCV_CHUNK_SAMPLES (NTSCV_CHUNK_LINES * NTSCV_SAMPLES_PER_LINE) /* 1816 */
+#define NTSCV_CHUNK_SAMPLES (NTSCV_CHUNK_LINES * NTSCV_SAMPLES_PER_LINE) /* 1818 */
 
 /* ロング同期用 (元ドライバのvsync): 同期[0,840) + 黒[840,908) */
 #define NTSCV_LONG_SYNC_SAMPLES (NTSCV_SAMPLES_PER_LINE - NTSCV_H_SYNC_SAMPLES)

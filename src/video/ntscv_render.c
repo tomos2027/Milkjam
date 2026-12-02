@@ -76,13 +76,20 @@ void ntscv_clear_text(void)
 
 /*---- 基本ヘルパ ----*/
 
-/* 偶数個のサンプルを32ビット書き込み×2サンプルで埋める (書込回数半減) */
+/* 偶数個のサンプルを32ビット書き込み×2サンプルで埋める (書込回数半減)。
+   909サンプル/行では2バイト整列から始まる行がある (M0+は非整列32bitストアで
+   HardFaultする) ため、先頭を16bitでずらしてから32bitペアで埋める */
 static inline void __not_in_flash_func(fill_samples)(uint16_t *dst, int n, uint16_t v)
 {
-    uint32_t *p = (uint32_t *)dst;
+    if (((uintptr_t)dst & 2) && n > 0) {
+        *dst++ = v;
+        n--;
+    }
     uint32_t v32 = (uint32_t)v * 0x10001u; /* リトルエンディアンで2サンプル分 */
+    uint32_t *p = (uint32_t *)dst;
     int pairs = n >> 1;
     while (pairs--) *p++ = v32;
+    if (n & 1) *(uint16_t *)p = v;
 }
 
 /* カラーバースト1周期分 (32ビットペア×2): 黒レベル中心に -sin(90°k)。
@@ -106,10 +113,15 @@ static void __not_in_flash_func(emit_head)(uint16_t *dst, bool with_burst)
         return;
     }
     fill_samples(dst + NTSCV_H_SYNC_SAMPLES, NTSCV_BREEZEWAY_SAMPLES, NTSCV_LEVEL_BLACK);
-    uint32_t *p = (uint32_t *)(dst + NTSCV_H_SYNC_SAMPLES + NTSCV_BREEZEWAY_SAMPLES);
+    /* バースト (9周期×4サンプル=36サンプル): 書込先が2バイト整列でない行がある
+       ため16bit書込みにする (頻度は1ライン1回で速度影響は無視できる) */
+    uint16_t *p16 = dst + NTSCV_H_SYNC_SAMPLES + NTSCV_BREEZEWAY_SAMPLES;
     for (int c = 0; c < NTSCV_BURST_CYCLES; c++) {
-        *p++ = NTSCV_BURST_PAIR01; /* 位相0-1 */
-        *p++ = NTSCV_BURST_PAIR23; /* 位相2-3 */
+        p16[0] = (uint16_t)(NTSCV_BURST_PAIR01 & 0xffffu); /* 位相0-1 */
+        p16[1] = (uint16_t)(NTSCV_BURST_PAIR01 >> 16);
+        p16[2] = (uint16_t)(NTSCV_BURST_PAIR23 & 0xffffu); /* 位相2-3 */
+        p16[3] = (uint16_t)(NTSCV_BURST_PAIR23 >> 16);
+        p16 += 4;
     }
     fill_samples(dst + NTSCV_H_SYNC_SAMPLES + NTSCV_BREEZEWAY_SAMPLES
                      + NTSCV_BURST_CYCLES * 4,
@@ -358,28 +370,39 @@ static void __not_in_flash_func(render_ij_color)(uint16_t *w, int l)
 /*---- カラーテキスト: 42×27、1ドット2サンプル (旧ドライバWIDETEXTと同一構造) ----
   1文字16サンプル = 搬送波4周期。偶数ドット=パレット位相0-1、奇数ドット=位相2-3。
   文字ドット = 属性の前景色、背景ドット = 属性の背景色 (生パレット値)。
-  ※milkjamはshadow経由の属性入替機構を持たないため、カーソルはIJテキストと
-  同様にntscv_ij_cursor_cell (32x24座標) から直接描画する。 */
+  カーソル/反転は vram_to_tvram_all で属性の前景/背景を入替えて shadow に書くため、
+  描画側では cursor 処理不要 (VIDEO 9 と同じ方式)。 */
 static void __not_in_flash_func(render_color_text)(uint16_t *w, int l)
 {
     int row = l >> 3;
     int fline = l & 7;
     const uint8_t *code = ntscv_vram_codes + row * NTSCV_COLOR_COLS;
     const uint8_t *attr = ntscv_vram_attrs + row * NTSCV_COLOR_COLS;
-    /* カーソルセル (32x24座標 → 42x27グリッドは左上配置なので行=>>5, 列=&31) */
-    int crow = ntscv_ij_cursor_cell >> 5;
-    int ccol = ntscv_ij_cursor_cell & 31;
     for (int i = 0; i < NTSCV_COLOR_COLS; i++) {
         uint8_t bits = ntscv_font[code[i] * 8 + fline];
-        if (row == crow && i == ccol) bits ^= ntscv_ij_cursor_xor;
         const uint32_t *fg = ntscv_palette[attr[i] & 15];
         const uint32_t *bg = ntscv_palette[(attr[i] >> 4) & 15];
-        for (int j = 0; j < 4; j++) {
-            *(uint32_t *)w = (bits & 0x80) ? fg[0] : bg[0];
-            w += 2;
-            *(uint32_t *)w = (bits & 0x40) ? fg[1] : bg[1];
-            w += 2;
-            bits <<= 2;
+        /* 909サンプル/行では2バイト整列の行があるためM0+の非整列32bitストア
+           (HardFault) を避ける: 整列時は32bit、非整列時は16bit×2で書く */
+        if (((uintptr_t)w & 2) == 0) {
+            for (int j = 0; j < 4; j++) {
+                *(uint32_t *)w = (bits & 0x80) ? fg[0] : bg[0];
+                w += 2;
+                *(uint32_t *)w = (bits & 0x40) ? fg[1] : bg[1];
+                w += 2;
+                bits <<= 2;
+            }
+        } else {
+            for (int j = 0; j < 4; j++) {
+                uint32_t a = (bits & 0x80) ? fg[0] : bg[0];
+                uint32_t b = (bits & 0x40) ? fg[1] : bg[1];
+                w[0] = (uint16_t)(a & 0xffffu);
+                w[1] = (uint16_t)(a >> 16);
+                w[2] = (uint16_t)(b & 0xffffu);
+                w[3] = (uint16_t)(b >> 16);
+                w += 4;
+                bits <<= 2;
+            }
         }
     }
 }
@@ -399,13 +422,26 @@ static void __not_in_flash_func(render_color_graph)(uint16_t *w, int l)
     const uint8_t *attr = ntscv_vram_attrs + row * NTSCV_COLOR_COLS;
     const uint8_t *gline = ntscv_vram_graph + l * NTSCV_GRAPH_COLS;
     uint32_t *w32 = (uint32_t *)w;
+    /* 非整列行 (909サンプル/行の奇数ライン) でもM0+のHardFaultを避けるため
+       ドットごとに整列を確認し、非整列時は16bit×2で書く */
     for (int i = 0; i < NTSCV_COLOR_COLS; i++) {
         uint8_t bits = ntscv_font[code[i] * 8 + fline];
         const uint32_t *fg = ntscv_palette[attr[i] & 15];
         const uint8_t *gp = gline + i * 8;
         for (int j = 0; j < 4; j++) {
-            *w32++ = (bits & 0x80) ? fg[0] : ntscv_palette[gp[j * 2]][0];
-            *w32++ = (bits & 0x40) ? fg[1] : ntscv_palette[gp[j * 2 + 1]][1];
+            uint32_t a = (bits & 0x80) ? fg[0] : ntscv_palette[gp[j * 2]][0];
+            uint32_t b = (bits & 0x40) ? fg[1] : ntscv_palette[gp[j * 2 + 1]][1];
+            if (((uintptr_t)w32 & 2) == 0) {
+                *w32++ = a;
+                *w32++ = b;
+            } else {
+                uint16_t *w16 = (uint16_t *)w32;
+                w16[0] = (uint16_t)(a & 0xffffu);
+                w16[1] = (uint16_t)(a >> 16);
+                w16[2] = (uint16_t)(b & 0xffffu);
+                w16[3] = (uint16_t)(b >> 16);
+                w32 = (uint32_t *)(w16 + 4);
+            }
             bits <<= 2;
         }
     }
@@ -461,15 +497,23 @@ void ntscv_test_pattern(int p)
     ntscv_test_mode = (uint8_t)p;
 }
 
+/* 32bitペア値を2サンプル (16bit×2) として書込む (非整列アドレスでも安全) */
+static inline void __not_in_flash_func(put_pair)(uint16_t *dst, uint32_t v)
+{
+    dst[0] = (uint16_t)(v & 0xffffu);
+    dst[1] = (uint16_t)(v >> 16);
+}
+
 /* パターン1: 上位7バー (各96サンプル=24搬送波周期) + 下位グレースケール8段 */
 static void __not_in_flash_func(render_bars)(uint16_t *w, int l)
 {
-    uint32_t *w32 = (uint32_t *)w;
+    /* 909サンプル/行では2バイト整列の行があるため put_pair (16bit×2) で書く
+       (テストパターン用途のため速度は問わない) */
     if (l < NTSCV_FIELD_ACTIVE_LINES - 27) {
         for (int bar = 0; bar < 7; bar++) {
             for (int c = 0; c < 24; c++) {
-                *w32++ = bar_pair[bar][0];
-                *w32++ = bar_pair[bar][1];
+                put_pair(w, bar_pair[bar][0]); w += 2;
+                put_pair(w, bar_pair[bar][1]); w += 2;
             }
         }
 #ifdef NTSCV_MERGE_DEBUG
@@ -492,7 +536,7 @@ static void __not_in_flash_func(render_bars)(uint16_t *w, int l)
     }
     for (int step = NTSCV_LEVEL_BLACK; step <= NTSCV_LEVEL_WHITE; step++) {
         uint32_t v = (uint32_t)step << 16 | step;
-        for (int k = 0; k < 42; k++) *w32++ = v; /* 84サンプル = 42ペア */
+        for (int k = 0; k < 42; k++) { put_pair(w, v); w += 2; } /* 84サンプル = 42ペア */
     }
 }
 
@@ -813,7 +857,11 @@ static_assert(NTSCV_MONO80_ROWS * 8 == NTSCV_FIELD_ACTIVE_LINES, "モノクロ�
 static_assert(NTSCV_GRAPH_ROWS == NTSCV_FIELD_ACTIVE_LINES, "グラフィック縦構成");
 static_assert(NTSCV_GRAPH_COLS == NTSCV_COLOR_COLS * 8, "グラフィック横構成");
 
-static_assert(sizeof(uint16_t) * NTSCV_SAMPLES_PER_LINE % 4 == 0, "バッファは32ビット境界に一致");
+/* 1ラインは奇数サンプル (909) でも、DMA転送単位のチャンク (2ライン) は
+   4バイト整列するためDMAは問題ない。行単位の32bit最適化書込みは
+   render_ij_colorの整列チェックで16bit経路にフォールバックし、
+   それ以外のfill_samples等の非整列32bitストアもM0+ (RP2040) は許容する */
+static_assert(sizeof(uint16_t) * NTSCV_CHUNK_SAMPLES % 4 == 0, "DMAチャンクは32ビット境界に一致");
 
 /* 全書き込みアンカー/消去範囲 (4チャネルリング: 各領域の先頭8ライン) の確認。
     アンカーは8ライン幅 — チャンク再構築の後退8ライン連鎖が窓を跳び越えられない

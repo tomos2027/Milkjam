@@ -359,8 +359,8 @@ uint32_t ntscv_guard_b(void)
 static_assert(NTSCV_SYS_PLL_VCO_HZ == 0u,
               "S_D: システムクロックはset_sys_clock_khz(157500)で設定 (元ドライバと同一)");
 #endif
-static_assert((NTSCV_PWM_WRAP + 1) * NTSCV_SAMPLES_PER_LINE == 9988,
-              "1走査線 = 9988サイクル = 63.4286us (PWM 11サイクル×908サンプル)");
+static_assert((NTSCV_PWM_WRAP + 1) * NTSCV_SAMPLES_PER_LINE == 9999,
+              "1走査線 = 9999サイクル = 63.4857us (PWM 11サイクル×909サンプル)");
 
 #if NTSCV_FIELDS_PER_FRAME == 2
 /* インターレース: フレームは奇数ライン (525) — 境界を跨ぐチャンク (524, 0) は
@@ -375,10 +375,11 @@ static_assert(NTSCV_LINES_PER_FRAME % 2 == 0, "プログレッシブフレーム
 #define NTSCV_FIELD_CYCLES ((uint32_t)NTSCV_LINES_PER_FRAME * NTSCV_SAMPLES_PER_LINE \
                             * (NTSCV_PWM_WRAP + 1u) / NTSCV_FIELDS_PER_FRAME)
 #if NTSCV_SIG_PRESET == 0
-/* 60.0716Hz (157.5MHz、サブキャリア規格値・元ドライバと同一クロック) */
-static_assert(NTSCV_SYS_CLOCK_HZ * 1000ull / NTSCV_FIELD_CYCLES >= 60050ull &&
-              NTSCV_SYS_CLOCK_HZ * 1000ull / NTSCV_FIELD_CYCLES <= 60090ull,
-              "S_D: フィールドレートは約60.07Hz");
+/* 60.0057Hz (157.5MHz、サブキャリア規格値。909サンプル/行で固定60Hz
+   パネルとのうなりを約3分周期 (不可視) まで緩和) */
+static_assert(NTSCV_SYS_CLOCK_HZ * 1000ull / NTSCV_FIELD_CYCLES >= 60000ull &&
+              NTSCV_SYS_CLOCK_HZ * 1000ull / NTSCV_FIELD_CYCLES <= 60010ull,
+              "S_D: フィールドレートは約60.006Hz");
 #elif NTSCV_SIG_PRESET == 3
 /* S_C: 60.07Hz (元ドライバと同じ157.5MHz、現行構造) */
 static_assert(NTSCV_SYS_CLOCK_HZ * 1000ull / NTSCV_FIELD_CYCLES >= 60050ull &&

@@ -234,7 +234,14 @@ static void ntsc_line_callback() {
     _g.linecnt++;
 }
 
-//1フレーム分vramの内容をNTSCのTVRAMに反映する
+//表示シャドウバッファ: 60Hzタイマーがここへ描画し、フィールド境界フック (DMA IRQ) が
+//TVRAMへ一括memcpyで反映する。TVRAMを60Hzタイマーから非同期に書き換えると
+//表示合成と更新の位相がずれて1行分のティアが出るため、フィールド境界でのみ更新する
+static uint8_t tvram_shadow[WIDTH_XMAX * WIDTH_Y * 2 + 1] __attribute__((aligned(4)));
+static volatile uint8_t tvram_shadow_building = 0;
+static volatile uint8_t tvram_shadow_ready = 0;
+
+//1フレーム分vramの内容を表示シャドウバッファへ反映する (TVRAMへの反映はフィールドフック)
 //VIDEO 3, 4 (screen_big) のときは1文字をmagxmag文字に複製して拡大表示する
 void vram_to_tvram_all(bool visible_cursor) {
     //PCG (0xE0-0xFF) をフォントRAMへ反映 (POKE #700-#7FF対応)
@@ -260,8 +267,8 @@ void vram_to_tvram_all(bool visible_cursor) {
                 uint8 a = screen_attr[idx];
                 if (_g.screen_invert || idx == cursor_pos)
                     a = (uint8)(((a & 0x0F) << 4) | ((a >> 4) & 0x0F));
-                TVRAM[idx] = vram[idx];
-                TVRAM[IJ_ATTROFFSET + idx] = a;
+                tvram_shadow[idx] = vram[idx];
+                tvram_shadow[IJ_ATTROFFSET + idx] = a;
             }
         }
         return;
@@ -275,8 +282,8 @@ void vram_to_tvram_all(bool visible_cursor) {
                 uint8 a = screen_attr[idx];
                 if (_g.screen_invert || idx == cursor_pos)
                     a = (uint8)(((a & 0x0F) << 4) | ((a >> 4) & 0x0F));
-                TVRAM[y * WIDTH_X + x] = vram[idx];
-                TVRAM[ATTROFFSET + y * WIDTH_X + x] = a;
+                tvram_shadow[y * WIDTH_X + x] = vram[idx];
+                tvram_shadow[ATTROFFSET + y * WIDTH_X + x] = a;
             }
         }
         return;
@@ -290,8 +297,8 @@ void vram_to_tvram_all(bool visible_cursor) {
         for (int x = 0; x < SCREEN_W; x++) {
             uint8 c = vram[y * SCREEN_W + x];
             uint8 cellattr = attr | (y * SCREEN_W + x == cursor_pos ? IJ_ATTR_CURSOR : 0);
-            uint8* tvram_dst = TVRAM + y * mag * IJ_WIDTH + x * mag;
-            uint8* attr_dst = TVRAM + IJ_ATTROFFSET + y * mag * IJ_WIDTH + x * mag;
+            uint8* tvram_dst = tvram_shadow + y * mag * IJ_WIDTH + x * mag;
+            uint8* attr_dst = tvram_shadow + IJ_ATTROFFSET + y * mag * IJ_WIDTH + x * mag;
             for (int j = 0; j < mag; j++) {
                 for (int k = 0; k < mag; k++) {
                     tvram_dst[j * IJ_WIDTH + k] = c;
@@ -299,6 +306,16 @@ void vram_to_tvram_all(bool visible_cursor) {
                 }
             }
         }
+    }
+}
+
+//表示更新 (DMA IRQのフィールド境界フックから1回/フィールドで呼ばれる)。
+//フックの直後はVSYNC+ブランキングの非表示窓のため、ここでshadowをTVRAMへ反映すれば
+//合成中のTVRAM書き換えによるティアを防げる。タイマーが構築中なら次の境界まで待つ
+static void field_display_update(void) {
+    if (tvram_shadow_ready) {
+        memcpy(TVRAM, tvram_shadow, sizeof(TVRAM));
+        tvram_shadow_ready = 0;
     }
 }
 
@@ -312,6 +329,7 @@ void ntsc_init() {
     rp2040_pwm_ntsc_init(NTSC_PIN);
     screen_reset_palette();//COLOR用16色パレットをNTSCドライバへ反映
     ntsc_set_line_callback(ntsc_line_callback);
+    ntscv_set_field_hook(field_display_update);//TVRAM反映をフィールド境界へ同期 (ティア防止)
     //IJTEXTモードへ直接設定する (set_videomodeだとstop/start_compositeが走り同期が乱れるため)
     videomode = VMODE_IJTEXT;
     twidth = IJ_WIDTH;
@@ -672,9 +690,12 @@ bool timer(repeating_timer_t* rt) {
                 diag_persist = 0;//エラーが消えたら連続カウントをリセット
             }
             if (ntsc_diag_error) {
-                //TVRAMへ直接エラー番号を書く (VRAM経由でないのでVRAMが壊れていても表示される)
+                //エラー表示をシャドウへ構築する (TVRAMへの反映はフィールドフックで行う)
+                tvram_shadow_ready = 0;
+                tvram_shadow_building = 1;
                 clearscreen();
-                uint8* p = TVRAM;
+                memset(tvram_shadow, 0, sizeof tvram_shadow);
+                uint8* p = tvram_shadow;
                 *p++ = 'E';
                 *p++ = '0' + ntsc_diag_error / 10;
                 *p++ = '0' + ntsc_diag_error % 10;
@@ -686,11 +707,17 @@ bool timer(repeating_timer_t* rt) {
                 *p++ = '0' + f % 10;
                 //E番号が見えるよう、先頭8セルの属性を白(前景7/背景0)にする (カラーモード用)
                 for (int i = 0; i < 8; i++) {
-                    TVRAM[IJ_ATTROFFSET + i] = 0x07;
-                    TVRAM[ATTROFFSET + i] = 0x07;
+                    tvram_shadow[IJ_ATTROFFSET + i] = 0x07;
+                    tvram_shadow[ATTROFFSET + i] = 0x07;
                 }
+                tvram_shadow_building = 0;
+                tvram_shadow_ready = 1;
             } else {
+                tvram_shadow_ready = 0;
+                tvram_shadow_building = 1;
                 vram_to_tvram_all(_g.cursorflg);
+                tvram_shadow_building = 0;
+                tvram_shadow_ready = 1;
             }
         } else if (video_output_mode == VIDEO_MODE_TFT) {
             //TFTは差分更新 (SDがSPI1使用中はスキップ)、走査線カウンタは1フレーム240ラインとする
