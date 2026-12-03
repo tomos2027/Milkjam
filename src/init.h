@@ -988,6 +988,7 @@ void video_output_init() {
     dbg_str("\r\n");
 #if MILKJAM_USE_HSTX
     hstx_core1_launch();
+    psg_audio_core0_setup();//DVI時はcore0で音声合成 (core1のHSTXと分離)
 #endif
     if (video_clock_is_ntsc()) {
 #if !MILKJAM_USE_HSTX

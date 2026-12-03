@@ -201,6 +201,7 @@ int main() {
         IOTPAD_DIAG_TIME(6, iotpad_sensors_read());//Pico W: IOTPADセンサー定期読み取り (1秒ごと、I2C/OneWire)
         IOTPAD_DIAG_TIME(7, iotpad_oled_update());//Pico W: IOTPAD OLED定期更新 (IOTPAD)
         IOTPAD_DIAG_TIME(8, iotpad_tb_tick());//Pico W: ThingsBoard自動送信 (IOTPAD)
+        psg_diag_tick();//音声アラームの実動作を1秒ごとにUARTへ出力 (OLEDには出さない)
         IOTPAD_DIAG_TIME(9, if (_g.sleepflg) {
             _g.sleepflg = 0;
             //自動起動時は2秒待ってから、ESCが押されていなかったらプログラムを実行する

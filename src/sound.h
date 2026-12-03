@@ -3,6 +3,7 @@
 #include "all_includes.h"
 #include "hardware/timer.h"
 #include "hardware/uart.h"
+#include "hardware/structs/sio.h"
 
 #define SOUND_PIN 20
 
@@ -65,24 +66,44 @@ void sound_update_mode_gate() {
 // まとめて追いついて音が荒れる。core1の専用ハードウェアアラームなら完全に分離される。
 // 多声OFF時 (およびPicoDVIビルドのDVIモード中) はゲートで何もせず即帰る
 static int8_t psg_hw_alarm = -1;//音声用の生ハードウェアアラーム番号 (アラームプール不使用)
+static int8_t psg_hw_alarm_core0 = -1;//HSTX (DVI) 用のcore0アラーム番号
 
-//18µs周期の音声ISR (生ハードウェアアラーム、core1で実行)
-//コールバック先頭で次回発火を現在時刻+18µsに再設定するため、
-//フラッシュ書込やスリープ等で大きく遅延しても遅延分の追い上げが発生しない
-//(遅延は単に音が途れるだけで自動回復する)
+//音声アラームの実動作カウンタ (HDMI/NTSCの切り分け用)
+static volatile uint32_t psg_alarm_count_core0 = 0;
+static volatile uint32_t psg_alarm_count_core1 = 0;
+static volatile int8_t psg_last_mixed = 0;
+static volatile int psg_last_level = 0;
+static uint32_t psg_diag_last_ms = 0;
+
+//18µs周期の音声ISR (生ハードウェアアラーム)
+//DVI (HSTX) ではcore0、NTSCではcore1で合成する。HSTXのcore1を音声で占有しないため、
+//core1がHSTXのDMA割込みと競合して多声だけ出ない問題を避ける
 static void __not_in_flash_func(psg_audio_alarm_cb)(uint alarm_num) {
     hardware_alarm_set_target(alarm_num, delayed_by_us(get_absolute_time(), PSG_EMU_TIMER_US));
+    if (sio_hw->cpuid == 0) {
+        psg_alarm_count_core0++;
+        if (video_output_mode != VIDEO_MODE_DVI) return; //DVI以外はcore1側で合成
+    } else {
+        psg_alarm_count_core1++;
+        if (video_output_mode == VIDEO_MODE_DVI) return; //DVIはcore0側で合成
+    }
     if (!psg_audio_gate || !sound_multi_mode) {
         return;
     }
     int8_t mixed = psg_emu_tick(); // -45..+45 (3ch × 音量±15、双極性混合)
-    // 双極性をデューティへ: ×16で1声±240 (47%) ≈ 単声PWMの振幅に相当
-    // 2声までフルスケール、3声同時ピークはクランプ (ソフトリミット)
-    int level = 512 + mixed * 16;
+    //3声同時は ±45 × 16 が上下限に張り付いてクリップするため、3声時だけゲインを落とす
+    int active = 0;
+    for (int i = 0; i < 3; i++) {
+        if (psg_ch_period[i] && (psg_regs[8 + i] & 0x0F) && !((psg_regs[7] >> i) & 1)) active++;
+    }
+    int gain = (active >= 3) ? 11 : 16;
+    int level = 512 + mixed * gain;
     if (level < 0)
         level = 0;
     if (level > SOUND_PWM_WRAP)
         level = SOUND_PWM_WRAP;
+    psg_last_mixed = mixed;
+    psg_last_level = level;
     pwm_set_gpio_level(SOUND_PIN, level);
 }
 
@@ -99,6 +120,39 @@ void psg_audio_core1_setup() {
         dbg_hex(psg_hw_alarm);
         dbg_str("\r\n");
     }
+}
+
+//HSTX (DVI) 用にcore0へ音声アラームを追加する。
+//core1のHSTX DMAと音声を分離し、DVI時だけcore0で合成する (NTSCは従来どおりcore1)
+void psg_audio_core0_setup() {
+#if MILKJAM_USE_HSTX
+    dbg_str("[C0] audio setup\r\n");
+    psg_hw_alarm_core0 = hardware_alarm_claim_unused(true);
+    if (psg_hw_alarm_core0 >= 0) {
+        hardware_alarm_set_callback(psg_hw_alarm_core0, psg_audio_alarm_cb);
+        hardware_alarm_set_target(psg_hw_alarm_core0, delayed_by_us(get_absolute_time(), PSG_EMU_TIMER_US));
+        dbg_str("[C0] alarm=");
+        dbg_hex(psg_hw_alarm_core0);
+        dbg_str("\r\n");
+    } else {
+        dbg_str("[C0] audio alarm claim FAIL\r\n");
+    }
+#endif
+}
+
+//音声の実動作を1秒ごとにUARTへ出力 (OLEDには出さない)。mainループから呼ぶ
+void psg_diag_tick() {
+    if (!sound_multi_mode) return;
+    uint32_t now = to_ms_since_boot(get_absolute_time());
+    if (now - psg_diag_last_ms < 1000) return;
+    psg_diag_last_ms = now;
+    char dbg[144];
+    snprintf(dbg, sizeof dbg, "PSG m=%d gate=%d a0=%lu a1=%lu period=%u/%u/%u mixed=%d level=%d\n",
+             (int)video_output_mode, (int)psg_audio_gate,
+             (unsigned long)psg_alarm_count_core0, (unsigned long)psg_alarm_count_core1,
+             (unsigned)psg_ch_period[0], (unsigned)psg_ch_period[1], (unsigned)psg_ch_period[2],
+             (int)psg_last_mixed, (int)psg_last_level);
+    dbg_str(dbg);
 }
 
 //SLEEP復帰後に呼ぶ: 音声タイマーを現在時刻から張り直す
