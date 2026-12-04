@@ -325,7 +325,7 @@ void hstx_core1_main() {
     // (psg_emu_tick、2〜5µs+) が重なると猶予を超えてチェーンが古いバッファで
     // 再始動し、同期信号が崩れて画面が真っ暗になることがあった
     //(同優先度では割込みの横取りは起こらないため、明示的にDMA側を高くする)
-    irq_set_priority(DMA_IRQ_0, PICO_HIGHEST_IRQ_PRIORITY);
+    irq_set_priority(DMA_IRQ_0, 0x40); //PSG音声アラーム (0x00) を優先しつつ通常割込み (0x80) より上位
     irq_set_exclusive_handler(DMA_IRQ_0, hstx_dma_irq);
     irq_set_enabled(DMA_IRQ_0, true);
     psg_audio_core1_setup();//音声用の生ハードウェアアラーム+18µs常駐タイマー (core1上で動く)
