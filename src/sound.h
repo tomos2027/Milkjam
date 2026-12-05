@@ -73,6 +73,9 @@ static volatile uint32_t psg_alarm_count_core1 = 0;
 static volatile int8_t psg_last_mixed = 0;
 static volatile int psg_last_level = 0;
 static uint32_t psg_diag_last_ms = 0;
+static int psg_last_tone_freq = 0;
+static uint32_t psg_last_tone_wrap = 0;
+static float psg_last_tone_clkdiv = 1.0f;
 
 //PSGの1ステップ分の合成とPWM出力
 static inline void psg_output_mixed() {
@@ -123,16 +126,17 @@ void psg_audio_core1_setup() {
 
 //音声の実動作を1秒ごとにUARTへ出力 (OLEDには出さない)。mainループから呼ぶ
 void psg_diag_tick() {
-    if (!sound_multi_mode) return;
+    if (!sound_multi_mode && !psg_last_tone_freq) return;
     uint32_t now = to_ms_since_boot(get_absolute_time());
     if (now - psg_diag_last_ms < 1000) return;
     psg_diag_last_ms = now;
-    char dbg[144];
-    snprintf(dbg, sizeof dbg, "PSG m=%d gate=%d a1=%lu period=%u/%u/%u mixed=%d level=%d\n",
+    char dbg[192];
+    snprintf(dbg, sizeof dbg, "PSG m=%d gate=%d a1=%lu period=%u/%u/%u mixed=%d level=%d f=%d wrap=%lu div=%.2f\n",
              (int)video_output_mode, (int)psg_audio_gate,
              (unsigned long)psg_alarm_count_core1,
              (unsigned)psg_ch_period[0], (unsigned)psg_ch_period[1], (unsigned)psg_ch_period[2],
-             (int)psg_last_mixed, (int)psg_last_level);
+             (int)psg_last_mixed, (int)psg_last_level,
+             psg_last_tone_freq, (unsigned long)psg_last_tone_wrap, psg_last_tone_clkdiv);
     dbg_str(dbg);
 }
 
@@ -187,7 +191,9 @@ void sound_set_multi_mode(bool on, bool by_play) {
             // 先にPWMをデューティモードへ (クロック無分周: キャリア = sysclk/1024)。
             // sound_multi_modeは最後に立てる (core1が未設定のPWMへ書かないように)
             pwm_set_enabled(slice_num, false);
-            pwm_set_clkdiv(slice_num, 1);
+            //多声キャリアをNTSCと同じ約153.8kHzに固定する (従来は1固定で
+            //HDMI時に約263.7kHzとなり、音色/音程が違って聞こえていた)
+            pwm_set_clkdiv(slice_num, (float)clock_get_hz(clk_sys) / 157500000.0f);
             pwm_set_wrap(slice_num, SOUND_PWM_WRAP);
             pwm_set_counter(slice_num, 0);
             pwm_set_gpio_level(SOUND_PIN, 0);
@@ -226,6 +232,9 @@ void set_tone() {
         if (_g.psgtone) {
             int freq = 60 * 261 / 2 / _g.psgtone;
             int wrap = 1000000 / freq - 1;
+            psg_last_tone_freq = freq;
+            psg_last_tone_wrap = wrap;
+            psg_last_tone_clkdiv = PWM_CLKDIV_MHZ();
             if (wrap < 0) {
                 wrap = 0;
             } else if (wrap > 0xffff) {
@@ -247,7 +256,8 @@ void sound_reconfig() {
     gpio_set_drive_strength(SOUND_PIN, GPIO_DRIVE_STRENGTH_12MA);
     gpio_set_slew_rate(SOUND_PIN, GPIO_SLEW_RATE_FAST);
     if (sound_multi_mode) {
-        pwm_set_clkdiv(slice_num, 1); // デューティモード: キャリア = sysclk/1024
+        //多声キャリアはモードによらず一定 (約153.8kHz) にする
+        pwm_set_clkdiv(slice_num, (float)clock_get_hz(clk_sys) / 157500000.0f);
     } else {
         pwm_set_clkdiv(slice_num, PWM_CLKDIV_MHZ());
         prev_tone = 0; //次のset_toneで再設定させる
