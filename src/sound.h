@@ -25,6 +25,14 @@ static void dbg_hex(uint32_t v) { (void)v; }
 
 // 多声PSGモード: PWMデューティ解像度 (キャリア = sysclk/1024 ≈ 154-264kHz、可聴域外)
 #define SOUND_PWM_WRAP 1023
+// PWM分周比は1以上256未満。HDMIの270MHzでは1MHz用の270を設定できないため、
+// 256MHz以上ではカウンタを2MHzにして分周比135とし、wrapも同じ周波数から計算する。
+static inline uint32_t sound_tone_counter_hz(void) {
+    return clock_get_hz(clk_sys) >= 256000000u ? 2000000u : 1000000u;
+}
+static inline float sound_tone_clkdiv(void) {
+    return (float)clock_get_hz(clk_sys) / (float)sound_tone_counter_hz();
+}
 // オーディオ割り込み周期はpsg_emu.hのPSG_EMU_TIMER_US (18µs ≈ 55.6kHz) を使用
 
 static uint slice_num;
@@ -160,9 +168,11 @@ void psg_diag_note(int ch, int tone, uint16_t period) {
 }
 
 void psg_diag_beep(int tone, int len) {
+    int freq = 60 * 261 / 2 / tone;
+    int wrap = (int)(sound_tone_counter_hz() / (uint32_t)freq) - 1;
     char dbg[96];
     snprintf(dbg, sizeof dbg, "BEEP tone=%d len=%d f=%d wrap=%d\n",
-             tone, len, 60 * 261 / 2 / tone, 1000000 / (60 * 261 / 2 / tone) - 1);
+             tone, len, freq, wrap);
     dbg_str(dbg);
 }
 
@@ -208,7 +218,7 @@ void sound_init() {
     gpio_set_drive_strength(SOUND_PIN, GPIO_DRIVE_STRENGTH_12MA);
     gpio_set_slew_rate(SOUND_PIN, GPIO_SLEW_RATE_FAST);
     slice_num = pwm_gpio_to_slice_num(SOUND_PIN);
-    pwm_set_clkdiv(slice_num, PWM_CLKDIV_MHZ()); // 1MHzカウンタ (PWMトーンモード)
+    pwm_set_clkdiv(slice_num, sound_tone_clkdiv()); // 1/2MHzカウンタ (PWMトーンモード)
     pwm_set_wrap(slice_num, 0);
     pwm_set_gpio_level(SOUND_PIN, 0);
     pwm_set_enabled(slice_num, true);
@@ -222,7 +232,7 @@ void sound_init() {
 
 // 多声PSGモード切替 (psg.h / basic.hのSOUNDコマンドから呼ばれる)
 // on=true:  PWMをデューティモード (wrap=1023) にしPSGエミュ出力を有効化
-// on=false: PWMをトーンモード (1MHzカウンタ) に戻す
+// on=false: PWMをトーンモード (1/2MHzカウンタ) に戻す
 // 音声タイマーはcore1で常駐しているため、ここのON/OFFはゲート判定とフラグ・PWM設定のみ
 // by_play=true: 多声PLAYによるモードON (psg_tickが全声終了を検出して自動OFF)
 void sound_set_multi_mode(bool on, bool by_play) {
@@ -257,9 +267,9 @@ void sound_set_multi_mode(bool on, bool by_play) {
         sound_multi_play = false;
         _g.psgtone = 0; // 停止トーンの残存でPWMが再発音するのを防止
         prev_tone = 0;  // set_tone()に再設定させる
-        // PWMをトーンモードへ戻す (1MHzカウンタ)
+        // PWMをトーンモードへ戻す (1/2MHzカウンタ)
         pwm_set_enabled(slice_num, false);
-        pwm_set_clkdiv(slice_num, PWM_CLKDIV_MHZ());
+        pwm_set_clkdiv(slice_num, sound_tone_clkdiv());
         pwm_set_wrap(slice_num, 0);
         pwm_set_counter(slice_num, 0);
         pwm_set_gpio_level(SOUND_PIN, 0);
@@ -277,10 +287,10 @@ void set_tone() {
     if (prev_tone != _g.psgtone) {
         if (_g.psgtone) {
             int freq = 60 * 261 / 2 / _g.psgtone;
-            int wrap = 1000000 / freq - 1;
+            int wrap = (int)(sound_tone_counter_hz() / (uint32_t)freq) - 1;
             psg_last_tone_freq = freq;
             psg_last_tone_wrap = wrap;
-            psg_last_tone_clkdiv = PWM_CLKDIV_MHZ();
+            psg_last_tone_clkdiv = sound_tone_clkdiv();
             if (wrap < 0) {
                 wrap = 0;
             } else if (wrap > 0xffff) {
@@ -305,7 +315,7 @@ void sound_reconfig() {
         //多声キャリアはモードによらず一定 (約153.8kHz) にする
         pwm_set_clkdiv(slice_num, (float)clock_get_hz(clk_sys) / 157500000.0f);
     } else {
-        pwm_set_clkdiv(slice_num, PWM_CLKDIV_MHZ());
+        pwm_set_clkdiv(slice_num, sound_tone_clkdiv());
         prev_tone = 0; //次のset_toneで再設定させる
     }
 }
