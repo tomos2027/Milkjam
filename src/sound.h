@@ -64,7 +64,9 @@ void sound_update_mode_gate() {
 // CPUを占有するため、同じcore0/同優先度だと音声ISRが遅延しリピートタイマーが
 // まとめて追いついて音が荒れる。core1の専用ハードウェアアラームなら完全に分離される。
 // 多声OFF時 (およびPicoDVIビルドのDVIモード中) はゲートで何もせず即帰る
-static int8_t psg_hw_alarm = -1;//音声用の生ハードウェアアラーム番号 (アラームプール不使用)
+static alarm_pool_t *psg_pool = NULL;//core1専用のアラームプール (デフォルトプール (core0) とは別)
+static repeating_timer_t psg_emu_timer;
+static bool psg_emu_timer_started = false;//core1再起動時の二重登録防止
 
 //音声アラームの実動作カウンタ (HDMI/NTSCの切り分け用)
 static volatile uint32_t psg_alarm_count_core1 = 0;
@@ -91,29 +93,31 @@ static inline void psg_output_mixed() {
     pwm_set_gpio_level(SOUND_PIN, level);
 }
 
-//18µs周期の音声ISR (生ハードウェアアラーム、core1で実行)。
-//DVI/NTSCのどちらでもcore1で合成する (core0に別タイマーは作らない)
-static void __not_in_flash_func(psg_audio_alarm_cb)(uint alarm_num) {
-    hardware_alarm_set_target(alarm_num, delayed_by_us(get_absolute_time(), PSG_EMU_TIMER_US));
+//core1専用プールの18µs音声タイマー (DVI/NTSC共通)。
+//HSTX (0x40) がPSGより先に処理されるため、表示を犠牲にせず音声を動かせる
+static bool __not_in_flash_func(psg_emu_timer_callback)(repeating_timer_t* rt) {
     psg_alarm_count_core1++;
-    if (!psg_audio_gate || !sound_multi_mode) return;
+    if (!psg_audio_gate || !sound_multi_mode) return true;
     psg_output_mixed();
+    return true;
 }
 
-// core1のエントリから呼ぶ: 音声用の生ハードウェアアラームと常駐18µsタイマーを設定する
-// (アラームのIRQはこの関数を呼んだcore = core1側で処理される)。
-// アラームプール (malloc使用) を使わない生アラーム方式のため、core1でヒープ操作しない
+// core1のエントリから呼ぶ: core1専用のアラームプールと常駐18µsタイマーを設定する
 void psg_audio_core1_setup() {
-    dbg_str("[C1] audio setup\r\n");
-    psg_hw_alarm = hardware_alarm_claim_unused(true);
-    if (psg_hw_alarm >= 0) {
-        hardware_alarm_set_callback(psg_hw_alarm, psg_audio_alarm_cb);
-        hardware_alarm_set_target(psg_hw_alarm, delayed_by_us(get_absolute_time(), PSG_EMU_TIMER_US));
-        //PSGをcore1最優先にしてHSTX (0x40) より先に処理する
-        irq_set_priority(TIMER_ALARM_IRQ_NUM(PICO_DEFAULT_TIMER_INSTANCE(), psg_hw_alarm), 0);
-        dbg_str("[C1] alarm=");
-        dbg_hex(psg_hw_alarm);
-        dbg_str("\r\n");
+    dbg_str("[C1] audio setup (pool)\r\n");
+    if (!psg_pool) {
+        psg_pool = alarm_pool_create_with_unused_hardware_alarm(1);
+        if (!psg_pool) {
+            dbg_str("[C1] alarm pool create FAIL\r\n");
+            return;
+        }
+        //PSGはHSTX (0x40) より下位にして表示を優先する
+        irq_set_priority(TIMER_ALARM_IRQ_NUM(PICO_DEFAULT_TIMER_INSTANCE(), alarm_pool_hardware_alarm_num(psg_pool)), 0x80);
+    }
+    if (!psg_emu_timer_started) {
+        alarm_pool_add_repeating_timer_us(psg_pool, -PSG_EMU_TIMER_US,
+            psg_emu_timer_callback, NULL, &psg_emu_timer);
+        psg_emu_timer_started = true;
     }
 }
 
@@ -133,24 +137,18 @@ void psg_diag_tick() {
 }
 
 //SLEEP復帰後に呼ぶ: 音声タイマーを現在時刻から張り直す
-//(生アラーム方式ではコールバックが毎回現在時刻+18µsに再設定するため通常は不要だが、
-// SLEEP復帰直後のタイミングずれを確実に解消するために呼んでおく)
 void psg_audio_timer_reset() {
-    if (psg_hw_alarm >= 0) {
-        hardware_alarm_cancel(psg_hw_alarm);
-        hardware_alarm_set_target(psg_hw_alarm, delayed_by_us(get_absolute_time(), PSG_EMU_TIMER_US));
+    if (psg_emu_timer_started) {
+        cancel_repeating_timer(&psg_emu_timer);
+        psg_emu_timer_started = false;
+        psg_audio_core1_setup();
     }
 }
 
-//HSTX自己修復 (core1再起動) の前に呼ぶ: 音声アラームを解除して番号を返還する
-//(呼ばないと再起動のたびにアラーム番号が漏れて4回で枯渇する)
+//HSTX自己修復 (core1再起動) の前に呼ぶ。
+//core1専用プールはリセット後も再利用するため、ここでは破棄しない
+//(psg_emu_timer_startedはtrueのまま保持し、再登録による二重登録を防ぐ)
 void psg_audio_core1_teardown() {
-    if (psg_hw_alarm < 0) return;
-    hardware_alarm_set_callback(psg_hw_alarm, NULL);//IRQ無効化+ハンドラ解除
-    hardware_alarm_cancel(psg_hw_alarm);
-    hw_clear_bits(&timer_hw->inte, 1u << psg_hw_alarm);//割込み源も停止
-    hardware_alarm_unclaim(psg_hw_alarm);
-    psg_hw_alarm = -1;
 }
 
 void sound_init() {
