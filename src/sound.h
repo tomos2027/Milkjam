@@ -77,6 +77,18 @@ static int psg_last_tone_freq = 0;
 static uint32_t psg_last_tone_wrap = 0;
 static float psg_last_tone_clkdiv = 1.0f;
 
+//MML開始時点のノート値 (NTSC/HDMIで同じMMLの音程を比較するため)
+static const char *psg_log_mml[3];
+static uint32_t psg_log_play_id = 0;
+static uint8_t psg_log_note_seen[3];
+static int psg_log_note_tone[3];
+static int psg_log_note_freq[3];
+static uint16_t psg_log_note_period[3];
+
+void psg_diag_play_start(const char* m0, const char* m1, const char* m2);
+void psg_diag_note(int ch, int tone, uint16_t period);
+void psg_diag_beep(int tone, int len);
+
 //PSGの1ステップ分の合成とPWM出力
 static inline void psg_output_mixed() {
     int8_t mixed = psg_emu_tick(); // -45..+45 (3ch × 音量±15、双極性混合)
@@ -124,19 +136,53 @@ void psg_audio_core1_setup() {
     }
 }
 
+//PLAY開始時にMML文字列を記録する (最初のノート値はpsg_diag_noteで記録)
+void psg_diag_play_start(const char* m0, const char* m1, const char* m2) {
+    psg_log_play_id++;
+    psg_log_mml[0] = m0;
+    psg_log_mml[1] = m1;
+    psg_log_mml[2] = m2;
+    psg_log_note_seen[0] = psg_log_note_seen[1] = psg_log_note_seen[2] = 0;
+    char dbg[160];
+    snprintf(dbg, sizeof dbg, "PLAY#%lu m0=%s m1=%s m2=%s\n",
+             (unsigned long)psg_log_play_id,
+             m0 ? m0 : "-", m1 ? m1 : "-", m2 ? m2 : "-");
+    dbg_str(dbg);
+}
+
+//最初に解析された各chのノート値を記録する
+void psg_diag_note(int ch, int tone, uint16_t period) {
+    if (ch < 0 || ch > 2 || psg_log_note_seen[ch]) return;
+    psg_log_note_seen[ch] = 1;
+    psg_log_note_tone[ch] = tone;
+    psg_log_note_freq[ch] = tone ? 60 * 261 / 2 / tone : 0;
+    psg_log_note_period[ch] = period;
+}
+
+void psg_diag_beep(int tone, int len) {
+    char dbg[96];
+    snprintf(dbg, sizeof dbg, "BEEP tone=%d len=%d f=%d wrap=%d\n",
+             tone, len, 60 * 261 / 2 / tone, 1000000 / (60 * 261 / 2 / tone) - 1);
+    dbg_str(dbg);
+}
+
 //音声の実動作を1秒ごとにUARTへ出力 (OLEDには出さない)。mainループから呼ぶ
 void psg_diag_tick() {
     if (!sound_multi_mode && !psg_last_tone_freq) return;
     uint32_t now = to_ms_since_boot(get_absolute_time());
     if (now - psg_diag_last_ms < 1000) return;
     psg_diag_last_ms = now;
-    char dbg[192];
-    snprintf(dbg, sizeof dbg, "PSG m=%d gate=%d a1=%lu period=%u/%u/%u mixed=%d level=%d f=%d wrap=%lu div=%.2f\n",
+    char dbg[256];
+    snprintf(dbg, sizeof dbg, "PSG m=%d gate=%d a1=%lu period=%u/%u/%u mixed=%d level=%d f=%d wrap=%lu div=%.2f play#%lu n0=%d/%d/%u n1=%d/%d/%u n2=%d/%d/%u\n",
              (int)video_output_mode, (int)psg_audio_gate,
              (unsigned long)psg_alarm_count_core1,
              (unsigned)psg_ch_period[0], (unsigned)psg_ch_period[1], (unsigned)psg_ch_period[2],
              (int)psg_last_mixed, (int)psg_last_level,
-             psg_last_tone_freq, (unsigned long)psg_last_tone_wrap, psg_last_tone_clkdiv);
+             psg_last_tone_freq, (unsigned long)psg_last_tone_wrap, psg_last_tone_clkdiv,
+             (unsigned long)psg_log_play_id,
+             psg_log_note_tone[0], psg_log_note_freq[0], (unsigned)psg_log_note_period[0],
+             psg_log_note_tone[1], psg_log_note_freq[1], (unsigned)psg_log_note_period[1],
+             psg_log_note_tone[2], psg_log_note_freq[2], (unsigned)psg_log_note_period[2]);
     dbg_str(dbg);
 }
 
