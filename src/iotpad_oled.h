@@ -125,23 +125,13 @@ static bool oled_init_hw() {
 
 //===== フレームバッファ操作 =====
 static void oled_buf_clear() { memset(oled_buf, 0, sizeof oled_buf); }
-static void oled_buf_send() {
-    oled_i2c_cmd(0x20); oled_i2c_cmd(0x02); // page addressing mode
-    for (int page = 0; page < OLED_PAGES; page++) {
-        oled_i2c_cmd(0xB0 | page);
-        oled_i2c_cmd(0x00); // col low
-        oled_i2c_cmd(0x10); // col high
-        oled_i2c_data(oled_buf + page * OLED_WIDTH, OLED_WIDTH);
-    }
-}
 
-//===== 分割送信 (定期更新用: 1KB転送でメインループを塞がないようチャンク分割) =====
-//定期更新 (iotpad_oled_update) ではバッファ描画後にここから少しずつ送り、
-//毎ループの滞留を約3ms以下に抑える (従来は約25ms一括だったためキー入力の
-//エコーが渋滞していた)。EJコマンド等の即時表示は従来どおりoled_buf_sendで一括送信する
+//===== 分割送信 (1KB転送でメインループとNTSC DMAを長く塞がないようチャンク分割) =====
+//直接描画 (OLEDON/OLEDPRINT) も定期更新もすべてこの経路で送る。
+//1チャンク16バイト (約0.4ms) ずつ送信し、NTSCの表示を止めない。
+#define OLED_FLUSH_CHUNK_SIZE 16
 static uint8_t oled_flush_page = OLED_PAGES; // >= OLED_PAGES でアイドル
 static uint8_t oled_flush_chunk = 0;
-static bool oled_defer_send = false; //定期更新: 描画後に分割送信へ切り替えるフラグ
 
 static void oled_flush_start() {
     oled_i2c_cmd(0x20); oled_i2c_cmd(0x02); // page addressing mode
@@ -149,7 +139,7 @@ static void oled_flush_start() {
     oled_flush_chunk = 0;
 }
 
-//1回の呼び出しで最大max_chunkチャンク (32バイト) ずつ送信する
+//1回の呼び出しで最大max_chunkチャンク (OLED_FLUSH_CHUNK_SIZEバイト) ずつ送信する
 static void oled_flush_pump(int max_chunk) {
     while (oled_flush_page < OLED_PAGES && max_chunk > 0) {
         if (oled_flush_chunk == 0) {
@@ -157,16 +147,16 @@ static void oled_flush_pump(int max_chunk) {
             oled_i2c_cmd(0x00); // col low
             oled_i2c_cmd(0x10); // col high
         }
-        int off = oled_flush_chunk * 32;
+        int off = oled_flush_chunk * OLED_FLUSH_CHUNK_SIZE;
         int len = OLED_WIDTH - off;
-        if (len > 32) len = 32;
+        if (len > OLED_FLUSH_CHUNK_SIZE) len = OLED_FLUSH_CHUNK_SIZE;
         if (oled_i2c_data(oled_buf + oled_flush_page * OLED_WIDTH + off, len)) {
             oled_flush_page = OLED_PAGES; //I2Cエラー: 送信中止
             return;
         }
         max_chunk--;
         oled_flush_chunk++;
-        if (oled_flush_chunk >= OLED_WIDTH / 32) {
+        if (oled_flush_chunk >= OLED_WIDTH / OLED_FLUSH_CHUNK_SIZE) {
             oled_flush_chunk = 0;
             oled_flush_page++;
         }
@@ -239,8 +229,7 @@ static void oled_update_display() {
     if (!oled_ok) return;
     oled_buf_clear();
     oled_draw_status_icons();
-    //画面内容の描画本体は末尾のswitchに続き、描画後に送信方法だけが異なる:
-    //同期一括 (EJコマンド/起動時) はoled_buf_send、定期更新はoled_flush_startへ分岐する
+    //画面内容の描画本体は末尾のswitchに続き、描画後はoled_flush_startで分割送信する
     switch (oled_current_screen) {
     case 1: // 環境表示 (pad準拠)
         if (rtc_ok) {
@@ -309,13 +298,8 @@ static void oled_update_display() {
         oled_linef(4, "RTC:%d DS:%d", rtc_ok ? 1 : 0, ds18b20_enabled ? 1 : 0);
         break;
     }
-    if (oled_defer_send) {
-        //定期更新: 分割送信を開始 (毎ループのoled_flush_pumpで送り切る)
-        oled_defer_send = false;
-        oled_flush_start();
-    } else {
-        oled_buf_send();
-    }
+    //全画面も直接描画も一括送信せず、必ず分割送信で開始する
+    oled_flush_start();
 }
 
 //===== OLED全体初期化 =====
@@ -330,16 +314,16 @@ static void iotpad_oled_init() {
 
 //===== OLED定期更新 (mainループから、padのmaybe_update_display相当の200msスロットル) =====
 static void iotpad_oled_update() {
-    if (!oled_ok || oled_direct) return;
-    //分割送信中: 毎ループ少しずつ送る (1回あたり約3ms、全体で約8ループ分)
+    if (!oled_ok) return;
+    //直接描画モード中も分割送信は継続する (OLEDON/OLEDPRINTの画面を完成させる)
     if (oled_flush_page < OLED_PAGES) {
-        oled_flush_pump(1); //1パスあたり約0.75ms (キー入力の滞留を抑える)
+        oled_flush_pump(1); //1パスあたり約0.4ms (NTSCのDMAを長く止めない)
         return;
     }
+    if (oled_direct) return; //直接描画中は通常の5画面更新を止める
     uint32_t now = to_ms_since_boot(get_absolute_time());
     if (now - oled_last_update_ms < OLED_UPDATE_INTERVAL_MS) return;
     oled_last_update_ms = now;
-    oled_defer_send = true;
     oled_update_display();
 }
 

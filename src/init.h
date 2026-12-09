@@ -36,6 +36,43 @@
 #define UART_TX_PIN 0
 #define UART_RX_PIN 1
 
+#ifdef MILKJAM_BOOT_TRACE
+//printfはIJB_PICO_NO_PRINTで無効化されるため、診断はUART0へ直接出力する。
+static volatile uint32_t trace_main_loops = 0;
+static volatile uint32_t trace_timer_ticks = 0;
+static volatile uint32_t trace_usb_ticks = 0;
+static volatile uint32_t trace_hook_ticks = 0;
+static volatile uint32_t trace_copy_ticks = 0;
+
+static void trace_putc(char c) {
+    uart_putc_raw(UART_ID, c);
+}
+static void trace_puts(const char* s) {
+    while (*s) trace_putc(*s++);
+}
+static void trace_u32(uint32_t v) {
+    char digits[10];
+    uint8_t n = 0;
+    do {
+        digits[n++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v);
+    while (n) trace_putc(digits[--n]);
+}
+static void trace_kv(const char* label, uint32_t v) {
+    trace_putc(' ');
+    trace_puts(label);
+    trace_putc('=');
+    trace_u32(v);
+}
+static void trace_stage(const char* stage) {
+    trace_puts("\r\nBT ");
+    trace_puts(stage);
+    trace_kv("t", (uint32_t)(time_us_64() / 1000));
+    trace_puts(" ms\r\n");
+}
+#endif
+
 //flash設定セクタ内のビデオ関連設定のオフセット
 //([0]はKBD用、[1]はビデオモード、[2]-[186]はWiFi/IOTPAD設定 (ext_wifi.h) が使用中のため衝突しない末尾を使う)
 #define CFG_TFT_FLIP_OFF 187//TFT液晶の180°回転設定 (SWITCH 2,1)
@@ -230,20 +267,37 @@ static volatile uint32_t ntsc_diag_error = 0;//診断用: 検知したメモリ�
 static uint32_t ntsc_diag_frames = 0;//診断用: 破壊を検知した時のフレーム数
 
 //NTSCの1走査線ごとに呼ばれる (_g.linecnt++: TICK()、WAIT -n用)
-static void ntsc_line_callback() {
+static void __attribute__((noinline)) __not_in_flash_func(ntsc_line_callback)(void) {
     _g.linecnt++;
 }
 
 //表示シャドウバッファ: 60Hzタイマーがここへ描画し、フィールド境界フック (DMA IRQ) が
 //TVRAMへ一括memcpyで反映する。TVRAMを60Hzタイマーから非同期に書き換えると
 //表示合成と更新の位相がずれて1行分のティアが出るため、フィールド境界でのみ更新する
-static uint8_t tvram_shadow[WIDTH_XMAX * WIDTH_Y * 2 + 1] __attribute__((aligned(4)));
+//完成フレームを保持したまま、もう1枚へ次のフレームを構築する。
+//単一バッファだと60HzタイマーとNTSCフィールドの位相が固定されたとき、
+//フックが毎回「構築中」を検出して、数十秒間まったく画面更新されないことがある。
+#define TVRAM_SHADOW_BYTES (WIDTH_XMAX * WIDTH_Y * 2 + 1)
+#define TVRAM_SHADOW_STRIDE ((TVRAM_SHADOW_BYTES + 3) & ~3)
+//各行を4バイトアライメントにそろえ、DMA IRQ内のワードコピーを可能にする
+static uint8_t tvram_shadow[2][TVRAM_SHADOW_STRIDE] __attribute__((aligned(4)));
+static volatile uint8_t tvram_shadow_write = 0;
+static volatile uint8_t tvram_shadow_ready_index = 0;
 static volatile uint8_t tvram_shadow_building = 0;
 static volatile uint8_t tvram_shadow_ready = 0;
+
+static void tvram_shadow_publish(void) {
+    tvram_shadow_building = 0;
+    __dmb();
+    tvram_shadow_ready_index = tvram_shadow_write;
+    tvram_shadow_ready = 1;
+    tvram_shadow_write ^= 1;
+}
 
 //1フレーム分vramの内容を表示シャドウバッファへ反映する (TVRAMへの反映はフィールドフック)
 //VIDEO 3, 4 (screen_big) のときは1文字をmagxmag文字に複製して拡大表示する
 void vram_to_tvram_all(bool visible_cursor) {
+    uint8_t* shadow = tvram_shadow[tvram_shadow_write];
     //PCG (0xE0-0xFF) をフォントRAMへ反映 (POKE #700-#7FF対応)
     memcpy(ntsc_fontram + 0xE0 * 8, screen_pcg, SIZE_PCG * 8);
 
@@ -267,8 +321,8 @@ void vram_to_tvram_all(bool visible_cursor) {
                 uint8 a = screen_attr[idx];
                 if (_g.screen_invert || idx == cursor_pos)
                     a = (uint8)(((a & 0x0F) << 4) | ((a >> 4) & 0x0F));
-                tvram_shadow[idx] = vram[idx];
-                tvram_shadow[IJ_ATTROFFSET + idx] = a;
+                shadow[idx] = vram[idx];
+                shadow[IJ_ATTROFFSET + idx] = a;
             }
         }
         return;
@@ -282,8 +336,8 @@ void vram_to_tvram_all(bool visible_cursor) {
                 uint8 a = screen_attr[idx];
                 if (_g.screen_invert || idx == cursor_pos)
                     a = (uint8)(((a & 0x0F) << 4) | ((a >> 4) & 0x0F));
-                tvram_shadow[y * WIDTH_X + x] = vram[idx];
-                tvram_shadow[ATTROFFSET + y * WIDTH_X + x] = a;
+                shadow[y * WIDTH_X + x] = vram[idx];
+                shadow[ATTROFFSET + y * WIDTH_X + x] = a;
             }
         }
         return;
@@ -297,8 +351,8 @@ void vram_to_tvram_all(bool visible_cursor) {
         for (int x = 0; x < SCREEN_W; x++) {
             uint8 c = vram[y * SCREEN_W + x];
             uint8 cellattr = attr | (y * SCREEN_W + x == cursor_pos ? IJ_ATTR_CURSOR : 0);
-            uint8* tvram_dst = tvram_shadow + y * mag * IJ_WIDTH + x * mag;
-            uint8* attr_dst = tvram_shadow + IJ_ATTROFFSET + y * mag * IJ_WIDTH + x * mag;
+            uint8* tvram_dst = shadow + y * mag * IJ_WIDTH + x * mag;
+            uint8* attr_dst = shadow + IJ_ATTROFFSET + y * mag * IJ_WIDTH + x * mag;
             for (int j = 0; j < mag; j++) {
                 for (int k = 0; k < mag; k++) {
                     tvram_dst[j * IJ_WIDTH + k] = c;
@@ -310,12 +364,23 @@ void vram_to_tvram_all(bool visible_cursor) {
 }
 
 //表示更新 (DMA IRQのフィールド境界フックから1回/フィールドで呼ばれる)。
-//フックの直後はVSYNC+ブランキングの非表示窓のため、ここでshadowをTVRAMへ反映すれば
-//合成中のTVRAM書き換えによるティアを防げる。タイマーが構築中なら次の境界まで待つ
-static void field_display_update(void) {
+//常に最新の完成バッファをコピーする。タイマーが次のフレームを構築中でも、
+//もう1枚の完成バッファは変更されないため、位相が固定されても更新をスキップしない。
+static void __attribute__((noinline)) __not_in_flash_func(field_display_update)(void) {
+#ifdef MILKJAM_BOOT_TRACE
+    trace_hook_ticks++;
+#endif
     if (tvram_shadow_ready) {
-        memcpy(TVRAM, tvram_shadow, sizeof(TVRAM));
-        tvram_shadow_ready = 0;
+        //SAVE中はXIPが停止するため、libcのmemcpyを呼ばずRAM内でワードコピーする
+        const uint32_t* s = (const uint32_t*)tvram_shadow[tvram_shadow_ready_index];
+        uint32_t* d = (uint32_t*)TVRAM;
+        for (uint32_t n = sizeof(TVRAM) / 4; n; n--) *d++ = *s++;
+        uint8_t* db = (uint8_t*)d;
+        const uint8_t* sb = (const uint8_t*)s;
+        for (uint32_t n = sizeof(TVRAM) & 3; n; n--) *db++ = *sb++;
+#ifdef MILKJAM_BOOT_TRACE
+        trace_copy_ticks++;
+#endif
     }
 }
 
@@ -344,7 +409,8 @@ void ntsc_init() {
 uint8_t get_video_mode_config() {
     const uint8_t* config = get_flash(get_config_offset());
     tft_flip = config[CFG_TFT_FLIP_OFF] != 0;
-    lcd_enabled = config[CFG_LCD_ENABLED_OFF] != 0;
+    //1だけをLCDONとし、初期/消去済みflash (0xFF) や不正値はLCDOFFとして扱う
+    lcd_enabled = config[CFG_LCD_ENABLED_OFF] == 1;
     uint8_t mode = config[1];
     if (mode > VIDEO_MODE_WEB) {
         mode = VIDEO_MODE_DVI;
@@ -370,8 +436,7 @@ void save_video_mode_config(uint8_t mode) {
         bool active = video_active();
         video_off(0);
         int save = save_and_disable_interrupts();
-        flash_range_erase(offset, FLASH_SECTOR_SIZE);
-        flash_range_program(offset, tflash, FLASH_SECTOR_SIZE);
+        (void)flash_write_sector_safe(offset, tflash);
         //フラッシュ書込後はDMA完了割込みが再開しないことがあるため次回開始時にDMAブロックをリセットする
         hstx_block_reset_pending = true;
         if (active) {
@@ -382,16 +447,16 @@ void save_video_mode_config(uint8_t mode) {
         }
         restore_interrupts(save);
     } else {
-        //NTSCは映像を止めずに書き込む (DMAチェーンはSRAMだけで動くので、割り込み禁止中も同期信号は保たれ、
-        //画面は書込中一時フリーズするだけ)。TFTも同様 (SPIはタイマー割り込み駆動のため書込中は更新が止まるだけ)
-        int save = save_and_disable_interrupts();
-        flash_range_erase(offset, FLASH_SECTOR_SIZE);
-        flash_range_program(offset, tflash, FLASH_SECTOR_SIZE);
-        restore_interrupts(save);
         if (video_clock_is_ntsc()) {
-            //長い割り込み禁止で走査線カウンタが表示位置からずれたので、位相を合わせ直す
-            ntsc_release();
-            ntsc_init();
+            bool active = video_active();
+            video_off(0);
+            (void)flash_write_sector_safe(offset, tflash);
+            if (active) video_on();
+        } else {
+            //TFTは書込中も信号を維持し、タイマー駆動の画面更新だけが一時停止する
+            int save = save_and_disable_interrupts();
+            (void)flash_write_sector_safe(offset, tflash);
+            restore_interrupts(save);
         }
     }
 }
@@ -564,29 +629,26 @@ int video_next_mode() {
 //TFT液晶 (GP12-16) とHDMI sock (GP12-19) はピンを共用するため排他で使用する:
 //  LCDON: LCDを有効化してLCD (TFT) モードへ切り替える。以後SWITCH 0 (HDMI) はブロックされる
 //  LCDOFF: LCDを無効化し、LCDモード中ならHDMI (DVI) へ切り替わる。以後SWITCH 2 (LCD) はブロックされる
-//  排他状態はflashに保存され、再起動後も維持される
+//  排他状態と表示モードはflashに保存され、再起動後も維持される (初期/未設定時はLCDOFF+DVI)
 void IJB_lcdon() {
     token_end();
     if (_g.err) return;
-    if (!lcd_enabled) {
-        lcd_enabled = 1;
-    }
+    lcd_enabled = 1;
     if (video_output_mode != VIDEO_MODE_TFT) {
         IJB_lcd(VIDEO_MODE_TFT, -1);//排他ガードはlcd_enabled=1の後なので通る。video_switch_mode内で設定が保存される
+    } else {
+        save_video_mode_config(video_output_mode);//同じ状態でもLCDONとTFTモードを確実にflashへ保存する
     }
 }
 
 void IJB_lcdoff() {
     token_end();
     if (_g.err) return;
-    if (lcd_enabled) {
-        lcd_enabled = 0;
-        if (video_output_mode != VIDEO_MODE_TFT) {
-            save_video_mode_config(video_output_mode);//モード切替がなければここで排他状態を保存 (切替時はvideo_switch_mode内で保存される)
-        }
-    }
+    lcd_enabled = 0;
     if (video_output_mode == VIDEO_MODE_TFT) {
-        IJB_lcd(VIDEO_MODE_DVI, -1);//排他ガードはlcd_enabled=0の後なので通る
+        IJB_lcd(VIDEO_MODE_DVI, -1);//排他ガードはlcd_enabled=0の後なので通る。video_switch_mode内で設定が保存される
+    } else {
+        save_video_mode_config(video_output_mode);//同じ状態でもLCDOFFと現在のモードを確実にflashへ保存する
     }
 }
 
@@ -621,7 +683,7 @@ static bool heartbeat_has_error() {
 
 //ブート時ハートビートシーケンス (iotpad_wifi_bootinit()の後、cyw43_arch_init成功後に呼ぶ)
 //HDMI/DVI/TFTで起動: 2回点滅 → ハートビートへ
-//NTSCで起動: 3回点滅 → 3秒消灯 → 正常ならハートビートへ、エラーなら常時点灯
+//NTSCで起動: 3回点滅 → 正常ならハートビートへ、エラーなら常時点灯
 //WEBで起動: 4回点滅 → ハートビートへ (AP起動はiotpad_wifi_bootinit内)
 void heartbeat_boot_sequence() {
     heartbeat_wdt_reset = watchdog_caused_reboot();//リセット原因を記録
@@ -637,7 +699,6 @@ void heartbeat_boot_sequence() {
         sleep_ms(200);
     }
     if (video_output_mode == VIDEO_MODE_NTSC) {
-        sleep_ms(3000);//3秒消灯 (NTSCドライバの安定待ちを兼ねる)
         if (heartbeat_has_error()) {
             iotpad_wl_led_set(true);//エラー: 常時点灯
             iotpad_wl_led_apply();
@@ -648,13 +709,13 @@ void heartbeat_boot_sequence() {
 
 bool timer(repeating_timer_t* rt) {
     uint32_t isr_t0 = time_us_32();
+#ifdef MILKJAM_BOOT_TRACE
+    trace_timer_ticks++;
+#endif
     frames++;
     watchdog_update();//ウォッチドッグをfeedする (core0が固まったら自動再起動)
     psg_tick();
     set_tone();
-    //USB処理を表示更新より先に行う (表示更新の完了を待ってキーレポートが
-    //遅れるのを防ぐ。キーはkeybufに入るだけなので、表示より先で問題ない)
-    tuh_task();
     if (video_active()) {
         if (video_clock_is_ntsc()) {
             //NTSC整合性チェック (診断用): メモリ破壊を検知したらエラー番号を画面に表示し、以降の通常画面更新を止める
@@ -691,11 +752,11 @@ bool timer(repeating_timer_t* rt) {
             }
             if (ntsc_diag_error) {
                 //エラー表示をシャドウへ構築する (TVRAMへの反映はフィールドフックで行う)
-                tvram_shadow_ready = 0;
                 tvram_shadow_building = 1;
+                uint8* shadow = tvram_shadow[tvram_shadow_write];
                 clearscreen();
-                memset(tvram_shadow, 0, sizeof tvram_shadow);
-                uint8* p = tvram_shadow;
+                memset(shadow, 0, sizeof tvram_shadow[0]);
+                uint8* p = shadow;
                 *p++ = 'E';
                 *p++ = '0' + ntsc_diag_error / 10;
                 *p++ = '0' + ntsc_diag_error % 10;
@@ -707,17 +768,14 @@ bool timer(repeating_timer_t* rt) {
                 *p++ = '0' + f % 10;
                 //E番号が見えるよう、先頭8セルの属性を白(前景7/背景0)にする (カラーモード用)
                 for (int i = 0; i < 8; i++) {
-                    tvram_shadow[IJ_ATTROFFSET + i] = 0x07;
-                    tvram_shadow[ATTROFFSET + i] = 0x07;
+                    shadow[IJ_ATTROFFSET + i] = 0x07;
+                    shadow[ATTROFFSET + i] = 0x07;
                 }
-                tvram_shadow_building = 0;
-                tvram_shadow_ready = 1;
+                tvram_shadow_publish();
             } else {
-                tvram_shadow_ready = 0;
                 tvram_shadow_building = 1;
                 vram_to_tvram_all(_g.cursorflg);
-                tvram_shadow_building = 0;
-                tvram_shadow_ready = 1;
+                tvram_shadow_publish();
             }
         } else if (video_output_mode == VIDEO_MODE_TFT) {
             //TFTは差分更新 (SDがSPI1使用中はスキップ)、走査線カウンタは1フレーム240ラインとする
@@ -752,9 +810,7 @@ bool timer(repeating_timer_t* rt) {
 #endif
         }
     }
-    //診断: 割込み処理時間の最大値を1秒ごとに公開 (OLEDに表示)。
-    //表示更新+USB処理の両方を含める (以前はUSB処理より前で測っており、
-    //USB側の遅延が測定から抜けていた)
+    //診断: 表示更新を含む割込み処理時間の最大値を1秒ごとに公開 (OLEDに表示)。
     {
         uint32_t dur = time_us_32() - isr_t0;
         static uint32_t isr_max = 0;
@@ -764,8 +820,6 @@ bool timer(repeating_timer_t* rt) {
             isr_max = 0;
         }
     }
-    //中でsleep_ms()が呼ばれたときに止まるので、本来タイマーの中でtuh_task()を呼び出してはいけないが、なぜかPicoDVIを動かしていると止まらない
-    //pico-sdk/lib/tinyusb/src/osal/osal_pico.h　のosal_task_delay()のsleepをwhileループに置き換えるとPicoDVIなしで一応解決する
     putc_long_press_key();
     //PICO2内蔵LED (CYW43経由) の診断表示: 通常は約1Hzで点滅、エラー検知時は常時点灯、
     //NTSCメモリ破壊検知時は高速点滅。点滅が止まっていたらcore0が固まっている (ウォッチドッグが8秒後に再起動)
@@ -778,6 +832,27 @@ bool timer(repeating_timer_t* rt) {
             iotpad_wl_led_toggle();//ハートビート: 約1Hz
         }
     }
+    return true;
+}
+
+//USBホスト処理専用タイマー (1ms): 60Hz表示タイマーからtuh_taskを分離する。
+//キーボード接続時の列挙処理が表示割込みを長時間占有し、NTSCが黒画面になるのを防ぐ。
+//tuh_taskは1つのコンテキストからのみ呼ぶ。正の周期を使い、処理が1msを超えても
+//遅延分を詰めて連続実行しないようにする。
+bool usb_timer(repeating_timer_t* rt) {
+#ifdef MILKJAM_BOOT_TRACE
+    trace_usb_ticks++;
+    uint32_t usb_t0 = time_us_32();
+#endif
+    tuh_task();
+#ifdef MILKJAM_BOOT_TRACE
+    uint32_t usb_ms = (time_us_32() - usb_t0) / 1000;
+    if (usb_ms >= 100) {
+        trace_puts("\r\nBT usb");
+        trace_kv("duration_ms", usb_ms);
+        trace_puts("\r\n");
+    }
+#endif
     return true;
 }
 
@@ -854,13 +929,9 @@ void __attribute__((naked)) isr_hardfault(void) {
     );
 }
 
-//UARTにデバッグ文字列を出力 (ポーリング、割り込み不要 — WiFi初期化の進行確認用)
+//UART診断出力は使用しない (BASICのUART入出力自体は維持)
 void iotpad_dbg_str(const char* s) {
-    while (*s) {
-        while (!uart_is_writable(UART_ID)) {
-        }
-        uart_putc_raw(UART_ID, *s++);
-    }
+    (void)s;
 }
 
 void on_uart_rx() {
@@ -919,14 +990,15 @@ void pico_init() {
 
     // init host stack on configured roothub port
     tuh_init(BOARD_TUH_RHPORT);
-    //USBホスト割込みを既定 (0x80) より高くする: 既定では60Hzタイマー (表示コピー)、
-    //CYW43、UARTと同じ優先度のため、表示コピー中や重い割込み処理中にUSBキーレポートの
-    //受信が遅延してキー入力がもたつく (NTSCモードではさらに走査線合成割込みが優先度0で
-    //CPUの大半を占める)。USB割込みハンドラは短時間で終わるため0x20にしても他へ影響しない
-    //(NTSCの合成割込み (0) よりは下位のまま: 表示位相維持を優先)
-    irq_set_priority(USBCTRL_IRQ, 0x20);
+    //USBホスト割込みはTinyUSB/Pico SDKの既定優先度 (0x80) を使う。
+    //0x20へ引き上げると、NTSC走査線割込み (0) に次いでメイン処理より先にUSB割込みが
+    //連続実行され、キーボード列挙中にカーソル表示とキー入力が長時間停止する。
+    irq_set_priority(USBCTRL_IRQ, 0x80);
     tuh_task();//消すと起動時にキーボード接続していた時に、認識しない時がある？
     add_repeating_timer_us(-16666, timer, NULL, &out);//60FPS
+    //USBホスト処理を1ms専用タイマーで実行し、60Hz表示処理と分離する
+    static repeating_timer_t usb_timer_obj;
+    add_repeating_timer_us(1000, usb_timer, NULL, &usb_timer_obj);
     //ウォッチドッグ: core0が固まったら自動再起動する (timer()でfeedする)
     watchdog_enable(WATCHDOG_TIMEOUT_MS, true);
     //Pico 2 W: WiFi初期化はmain()のichigojam_init()後に行う (画面表示を優先するため)
@@ -934,21 +1006,33 @@ void pico_init() {
 
 #if !MILKJAM_USE_HSTX
 //PicoDVIビルド: core1は起動時に音声ホストとして立ち上がる (core1_psg_dvi_entry)。
-//DVIがNTSC/TFT起動後から使われるときはこの関数がFIFOでcore1を起床させる
+//DVI開始通知はメモリフラグ+SEV/WFEで行う。通常FIFOはflash_safe_executeの
+//core1ロックアウトが使用するため、混用すると開始コマンドを読み捨てられる。
 #define PICODVI_CORE1_CMD_RUN 1
+static volatile uint32_t picodvi_core1_cmd = 0;
 static volatile bool picodvi_boot_dvi = false;
 static bool picodvi_core1_launched = false;
 
 //core1エントリ: 音声アラームプールを設定し、DVI起動時はTMDSエンコードループへ入る
-//NTSC/TFT起動時はDVI開始指示 (picodvi_init) をFIFOで待つ。
+//NTSC/TFT起動時はDVI開始指示 (picodvi_init) をメモリフラグで待つ。
 //DVI停止中もcore1はTMDSループのキュー待ちでブロックされたままなので、
 //音声タイマー割込みは引き続きcore1で動く (PSGはNTSC/TFTモードで使用可能)
 static void core1_psg_dvi_entry() {
+    //SAVE/KBD/設定保存中はFIFO割込みでcore1をロックアウトし、XIP停止中の
+    //PSG/TMDSコードフェッチを防ぐ。core1再起動時にも再登録できるよう一度解除する。
+    multicore_lockout_victim_deinit();
+    flash_safe_execute_core_init();
     psg_audio_core1_setup();
     if (picodvi_boot_dvi) {
         core1_main();//dvi_register_irqs+dvi_start+TMDSループ (戻らない)
     }
-    multicore_fifo_pop_blocking();//DVI開始指示を待つ
+    while (!picodvi_core1_cmd) {
+        //WFEはSEVを取りこぼしてSAVE要求を処理しないまま眠ることがあるため常時ポーリング
+        core1_flash_poll();
+        tight_loop_contents();
+    }
+    picodvi_core1_cmd = 0;
+    __dmb();
     core1_main();
 }
 
@@ -971,7 +1055,9 @@ void picodvi_init() {
 
     if (picodvi_core1_launched) {
         //待機中のcore1を起床させる (core1_main: dvi_register_irqs+dvi_start)
-        multicore_fifo_push_blocking(PICODVI_CORE1_CMD_RUN);
+        picodvi_core1_cmd = PICODVI_CORE1_CMD_RUN;
+        __dmb();
+        __sev();
     }
     dvi_initialized = true;
 }
@@ -992,7 +1078,7 @@ void video_output_init() {
     if (video_clock_is_ntsc()) {
 #if !MILKJAM_USE_HSTX
         picodvi_boot_dvi = false;
-        multicore_launch_core1(core1_psg_dvi_entry);//音声+FIFO待機 (DVI開始時に起床)
+        multicore_launch_core1(core1_psg_dvi_entry);//音声+DVI開始待機
         picodvi_core1_launched = true;
 #endif
         ntsc_init();
@@ -1047,7 +1133,6 @@ void ichigojam_init() {
         }
         if (!sleepflg)
             put_chr(c);
-        video_waitSync(1);
     }
 #endif
     if (!sleepflg) {

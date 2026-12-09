@@ -2,6 +2,8 @@
 
 [English](README.md) | **日本語** | [Manual (EN)](MANUAL.md) | [マニュアル (JA)](MANUAL_JA.md)
 
+NEOJAMとの構成・機能差分は、[../NEOJAM_MILKJAM.md](../NEOJAM_MILKJAM.md) を参照してください。
+
 IchigoJam BASIC 1.6.1 (4K版) をベースにした **Raspberry Pi Pico 2 W (RP2350 + CYW43439 WiFi)** 版です。
 WiFi接続・センサー・ThingsBoard送信・OLED表示・SDカードを1枚のPico 2 Wに統合した、IoTスターターキット向けBASICです。
 
@@ -11,7 +13,7 @@ WiFi接続・センサー・ThingsBoard送信・OLED表示・SDカードを1枚�
 - **Raspberry Pi Pico 2 W** (RP2350A + CYW43439 WiFi、フラッシュ4MB)
 - Pico 2 W では **GPIO 23/24/25/29 が内蔵WiFiチップ (CYW43) の接続に使用される**ため、他の用途には使えません (基板LEDもWiFiチップ経由。GP2のLEDマップはそのまま使用可能)
 - I2Cセンサー接続: GP4 (SDA) / GP5 (SCL)
-- 外部温度センサー DS18B20: GP27 (IN1と共有、`EJ "DS18B20",1` で切替)
+- 外部温度センサー DS18B20: GP27 (IN1と共有、`EJ DS18B20 1` で切替)
 - OLED (SSD1306 128x64): GP4/GP5のI2Cバスに共有接続 (アドレス 0x3C)
 - RTC (DS3231): GP4/GP5のI2Cバスに共有接続
 - **SDカード** (FAT32): GP6/8/10/11 + GP7 (検出) — IN3/IN4/OUT1/OUT3/OUT4と時分割共有 (`SDON`/`SDOFF`で切替)
@@ -31,7 +33,7 @@ BME280 (温度/湿度/気圧) / BH1750 (照度) / LTR390 (照度2/UV) / VL53L0X 
 | `SWITCH 3` | **WEB** — NTSC出力継続 + WiFi APでブラウザにも同じ画面 (キー入力も可) | GP3 + WiFi | 157.5MHz |
 
 - `SWITCH 2,1` でTFTを180°回転。モードと回転設定はflashに保存され、次回起動時にそのモードで起動する
-- **WEB表示モード** (`SWITCH 3`): NTSC出力をローカル表示に継続しつつ、本体がWiFi AP (既定SSID `Milkjam-xxxx`/pass `12345678`、`EJ "SETAPSSID"`/`EJ "SETAPPASS"`で変更可) になって `http://192.168.4.1` で**NTSCと同じ画面をブラウザに表示**し、**キー入力もブラウザから**受け付ける。WebSocketで20fpsの行差分転送のためRUN中のアニメーションもライブ表示、白黒/拡大 (VIDEO 1-4) とカラー (VIDEO 9/10の`COLOR`/`PAL`/`ATTR`) をNTSCと同じ見た目で再現。`SWITCH 0-2`へ戻すとAP停止→保存済みSSIDがあれば家のWiFiへ自動再接続 (AP中はThingsBoard/NTP停止、詳細はMANUAL_JA.md 3章)
+- **WEB表示モード** (`SWITCH 3`): NTSC出力をローカル表示に継続しつつ、本体がWiFi AP (既定SSID `Milkjam-xxxx`/pass `12345678`、`EJ SETAPSSID`/`EJ SETAPPASS`で変更可) になって `http://192.168.4.1` で**NTSCと同じ画面をブラウザに表示**し、**キー入力もブラウザから**受け付ける。WebSocketで20fpsの行差分転送のためRUN中のアニメーションもライブ表示、白黒/拡大 (VIDEO 1-4) とカラー (VIDEO 9/10の`COLOR`/`PAL`/`ATTR`) をNTSCと同じ見た目で再現。`SWITCH 0-2`へ戻すとAP停止→保存済みSSIDがあれば家のWiFiへ自動再接続 (AP中はThingsBoard/NTP停止、詳細はMANUAL_JA.md 3章)
 - HDMI出力はRP2350の**HSTXペリフェラルを直接駆動**する (`src/hstx_dvi.h`、4bppグレースケール・白94%)。PicoDVI (PIO) を使う従来実装はフォールバックとして残してあり、`cmake -DMILKJAM_USE_HSTX=0` でビルドできる (2bpp・白75%)
 - **NTSC出力は独自実装ライブラリ ntscv** (`src/video/`、クリーンルーム実装、`docs/ntsc_video_spec.md` 参照)。**525ライン真インターレース (60.0716Hz)** で液晶TVのボブ反転を抑制、PWM+DMA 4チャネルリングで割込み禁止に強く、**カラー表示**に対応 (下記COLOR/VIDEO 9/10)
 - **PSG多声サウンド** (AY-3-8910エミュ): core1の専用タイマーで駆動し映像と分離しているため、全表示モードでクリアな音が出る
@@ -42,9 +44,9 @@ BME280 (温度/湿度/気圧) / BH1750 (照度) / LTR390 (照度2/UV) / VL53L0X 
 - **LCDON / LCDOFFコマンド** (新設): TFT液晶 (GP12-16) はHDMI sock (GP12-19) とピンを共用するため**排他で使用**します
   - `LCDON` — LCDを有効化してLCDモードへ切替。以後 `SWITCH 0` (HDMI) はブロック (メッセージ表示のみ)
   - `LCDOFF` — LCDを無効化 (LCDモード中ならHDMIへ切替)。以後 `SWITCH 2` (LCD) はブロック
-  - NTSC (GP3) は排他ピンではないため常に切替可能。排他状態はflashに保存
+  - NTSC (GP3) は排他ピンではないため常に切替可能。初期状態はLCDOFF (DVI/HDMI) で、排他状態と表示モードはflashに保存して再起動時に復元
 - **WS.LED** (WS2812B): ポート0-7と9-11 (0=**内蔵LED (CYW43)**、1-6=OUT1-6、7=LED/GP2、9-11=OUT9-11/IN2-4共有)。**PIO送信**のため長いLEDテープでも表示やUSBキーボードが乱れない。SDON中は共有ピン (ポート1/3/4/10/11) の送信をブロック。`WS.LED 0,n` はPico 2 Wの内蔵LEDを点灯/消灯 (単色のため配列[0]-[2]のいずれかが0でなければ点灯)
-- **WS2812拡張命令群** (IchigoJam-RP2040Zero-NTSCから移植): `WS.MODE` (色データ形式0-3+オフセット、mode3=8KB専用バッファ最大2730px)、`WS.PUT`/`WS.MATRIX`/`WS.XY` (8x8等のマトリクス座標描画)、`WS.SETUP` (LED数上限・信号反転)、`NEO.*` (ストリップ制御、RGB555パック色・色記号)、`NEOSCROLL.*` (ドットマトリクスのテキストスクロール)、`RGB()` (RGB332変換)。詳細は `docs/NEO_JA.md`
+- **WS2812拡張命令群** (IchigoJam-RP2040Zero-NTSCから移植): `WS.MODE` (色データ形式0-3+オフセット、mode3=8KB専用バッファ最大2730px)、`WS.PUT`/`WS.MATRIX`/`WS.XY` (8x8等のマトリクス座標描画)、`WS.SETUP` (LED数上限・信号反転)、`WS.BRIGHTNESS`/`NEO.BRIGHTNESS` (全体輝度0-255)、`NEO.*` (ストリップ制御、RGB555パック色・色記号)、`NEOSCROLL.*` (ドットマトリクスのテキストスクロール、IchigoJam 8x8フォント・`NEOSCROLL.CHR`)、`RGB()` (RGB332変換)。詳細は `docs/NEO_JA.md`
 - **PCA9685 / DISTANCE**: `PCA9685.SETUP/SETFREQ/PWM` (I2C 16ch PWM/サーボ、`docs/PCA9685_JA.md`)、`DISTANCE(trig,echo)` (HC-SR04超音波距離cm)
 
 ### SDカード (`SDON` / `SDOFF`、スロット200-299)
@@ -67,24 +69,24 @@ BME280 (温度/湿度/気圧) / BH1750 (照度) / LTR390 (照度2/UV) / VL53L0X 
 - `VER()` = 16130 / `VER(1)` = 9 (RP2350)
 
 ### IOTPAD機能 (`EJ`コマンド)
-- **WiFi接続**: `EJ "SETSSID","SSID"` / `EJ "SETPWD","PASS"` / `EJ "APC"` (接続) / `EJ "SYNCTIME"` (NTP時刻同期+RTCへ自動書込)
-- **センサー値取得**: `EJ "GETTEMP"` 等 (引用符なし `EJ GETTEMP` も可)
+- **WiFi接続**: `EJ SETSSID SSID` / `EJ SETPWD PASS` / `EJ APC` (接続) / `EJ SYNCTIME` (NTP時刻同期+RTCへ自動書込)
+- **センサー値取得**: `EJ GETTEMP` 等 (no15dと同じ引用符なし形式が標準。旧引用符・カンマ形式も互換)
 - **変数/配列への代入**: `EJ GETTEMP,A` (A=23.5℃なら235) / `EJ GETTIME,[200]` ([200]〜[205]=年/月/日/時/分/秒)
 - **PAD.IN**: `PAD.IN [100]` — 全センサー値+RTC時刻を16値の配列へ一括格納
-- **ThingsBoard送信**: `EJ "SETTOKEN","<トークン>"` → `EJ "SENDTB"` (即時) / `EJ "SENDTB",60` (60秒ごと自動送信)。WiFi未接続時はRAMキューに貯めて接続後に送信
-- **OLED表示**: 5画面 (環境/実験/較正/WiFi状況/バージョン) × 5フォント (`EJ "OLEDFONT",0`〜`4`)、`EJ "NEXTSCR"` で画面切替
-- **較正**: `EJ "OFFSETTEMP",1.5` 等 (flashに保存され再起動後も維持) / `EJ "CALIBEXTTEMP"` (自動較正)
-- **その他**: `EJ "HELP"` (全コマンド一覧) / `EJ "GETCONF"` (総合状態) / `EJ "GETALL"` (JSON一括取得) / `EJ "GETTIME"` / `EJ "SETTIME","2026-10-14T12:00:00"` (JST)
+- **ThingsBoard送信**: `EJ SETTOKEN <トークン>` → `EJ SENDTB` (即時) / `EJ SENDTB 60` (60秒ごと自動送信)。WiFi未接続時はRAMキューに貯めて接続後に送信
+- **OLED表示**: 5画面 (環境/実験/較正/WiFi状況/バージョン) × 5フォント (`EJ OLEDFONT 0`〜`4`)、`EJ NEXTSCR` で画面切替
+- **較正**: `EJ OFFSETTEMP 1.5` 等 (flashに保存され再起動後も維持) / `EJ CALIBEXTTEMP` (自動較正)
+- **その他**: `EJ HELP` (全コマンド一覧) / `EJ GETCONF` (総合状態) / `EJ GETALL` (JSON一括取得) / `EJ GETTIME` / `EJ SETTIME 2026-10-14T12:00:00` (JST)
 
 ### クイックスタート
 ```
-EJ "SETSSID","<SSID>"
-EJ "SETPWD","<パスワード>"
-EJ "APC"            … 接続 (IPアドレス表示)
-EJ "SYNCTIME"       … NTP同期 + RTCへ書込 (以後WiFiなしでも時刻保持)
-EJ "SETTOKEN","<ThingsBoardデバイスのアクセストークン>"
-EJ "SENDTB"         … テレメトリ送信 → TB Code:200
-EJ "SENDTB",60      … 60秒ごと自動送信 (0=OFF)
+EJ SETSSID <SSID>
+EJ SETPWD <パスワード>
+EJ APC            … 接続 (IPアドレス表示)
+EJ SYNCTIME       … NTP同期 + RTCへ書込 (以後WiFiなしでも時刻保持)
+EJ SETTOKEN <ThingsBoardデバイスのアクセストークン>
+EJ SENDTB         … テレメトリ送信 → TB Code:200
+EJ SENDTB 60      … 60秒ごと自動送信 (0=OFF)
 PAD.IN [100]
 ? [100],[101],[102],[110],[113]   … 温度/湿度/気圧/年/時
 ```

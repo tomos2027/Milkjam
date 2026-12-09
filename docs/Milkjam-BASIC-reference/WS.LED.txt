@@ -46,5 +46,7 @@ SDON 中は SD カードと共有するポート 1・3・4・10・11 への
 色データの格納形式は WS.MODE で変更できます
 (mode 1=RGB332、mode 2=RGB332x2、mode 3=専用バッファ
 8KB・最大 2730px。WS.PUT/WS.MATRIX/WS.XY で書込み)。
-WS.MODE・WS.PUT・WS.MATRIX・WS.XY・WS.SETUP も
-参照して下さい。
+WS.BRIGHTNESS / NEO.BRIGHTNESS で送信時の全体輝度を
+0-255 で設定できます (255=等倍、CLVで復帰)。
+WS.MODE・WS.PUT・WS.MATRIX・WS.XY・WS.SETUP・
+WS.BRIGHTNESS も参照して下さい。

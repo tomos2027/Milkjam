@@ -159,6 +159,12 @@ static void __noinline __not_in_flash_func(ws_bitbang_out) (int nled, int repeat
         for (int k = 0; k < nled; k++) {//1つのLEDにつきG/R/B 3バイト (WS.MODEに応じたソース)
             uint8 g, r, b;
             ws_fetch_px(k, &g, &r, &b);
+            if (ws_out_bright != 255) { //WS.BRIGHTNESS / NEO.BRIGHTNESS
+                uint32_t m = ws_out_bright + 1;
+                g = (uint8)((g * m) >> 8);
+                r = (uint8)((r * m) >> 8);
+                b = (uint8)((b * m) >> 8);
+            }
             uint8 rgb[3] = { g, r, b }; //GRB順 (MSBファースト)
             for (int j = 0; j < 3; j++) {
                 for (int bi = 7; bi >= 0; bi--) {
@@ -254,6 +260,12 @@ static void __noinline ws_out(int port, int nled, int repeat) {
         for (int k = 0; k < nled; k++) {
             uint8 g, r, b;
             ws_fetch_px(k, &g, &r, &b);
+            if (ws_out_bright != 255) { //WS.BRIGHTNESS / NEO.BRIGHTNESS
+                uint32_t m = ws_out_bright + 1;
+                g = (uint8)((g * m) >> 8);
+                r = (uint8)((r * m) >> 8);
+                b = (uint8)((b * m) >> 8);
+            }
             uint32_t v = ((uint32_t)g << 24) | ((uint32_t)r << 16) | ((uint32_t)b << 8);
             pio_sm_put_blocking(ws_pio, ws_pio_sm, v); //GRB順、MSBファースト (下位8bitは無視される)
         }

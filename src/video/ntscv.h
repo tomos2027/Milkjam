@@ -25,7 +25,7 @@ extern "C" {
 
 /*==== 信号プリセット (コンパイル時切替、docs/ntsc_video_spec.md §2 参照) ====
 
-   0 (既定 / S_D): 525ライン真インターレース @157.5MHz, 60.0716Hz (現行。
+   0 (既定 / S_D): 525ライン真インターレース @157.5MHz, 60.0057Hz (現行。
                    157.333333MHzは色ロックしないTVがあるため廃止)
    1 (S_A):        262ライン プログレッシブ @157.5MHz, 60.19Hz (元ドライバ再現)
    2 (S_B):        262ライン プログレッシブ @157.5MHz, 60.19Hz + 規格EQ/SERR同期
@@ -49,7 +49,8 @@ extern "C" {
    フィールド周期 = 262.5×9999/157500000 = 16665.0µs = 60.0057Hz。
      固定60Hzパネルの液晶TV/キャプチャは入力に同期しないため、フィールドレートが
      60Hzからずれるとリフレッシュ境界が「薄い線」として画面内を滑る (うなり)。
-     60.0716Hzのうなりは0.0716Hz=約14秒周期。
+     かつての908サンプル (60.0716Hz) ではうなり約14秒周期で可視だったため、
+     60.000Hzに最も近い909サンプル (うなり約3分周期=実用上不可視) を採用。
    ※サブキャリア相当周波数 = サンプルレート/4 = 3.579545MHz (NTSC規格値ときっかり
      一致。元ドライバ「実機カラー実績あり」と同一クロック)。
      ※過去に157.333333MHz (60.0085Hz、うなり約117秒) を試したが、サブキャリアが
@@ -82,8 +83,8 @@ extern "C" {
 /*--- S_A / S_B: 262ライン プログレッシブ (元ドライバのフレーム構成) ---*/
 /* システムクロック157.5MHz (set_sys_clock_khz(157500) 使用。PLL VCO 1050MHz/7=150MHz
    ではなく、fbdiv=175, postdiv=2,1? いずれにせよSDK経由で整数kHz設定可能)。
-   1走査線は同じ908サンプル/9988サイクル=63.416µs。
-   フレーム262ライン=16615.4µs → 60.185Hz (元ドライバ実績ありのVレート)。
+   1走査線は同じ909サンプル/9999サイクル=63.4857µs。
+   フレーム262ライン=16633.3µs → 60.119Hz (元ドライバ実績ありのVレート帯)。
    フィールド=フレーム (NTSCV_FIELDS_PER_FRAME=1)。 */
 #define NTSCV_SYS_CLOCK_HZ    157500000u
 #define NTSCV_SYS_PLL_VCO_HZ  0u        /* set_sys_clock_khz経由: core.cでは未使用 */
@@ -144,7 +145,7 @@ extern "C" {
 #define NTSCV_CHUNK_LINES 2             /* 1DMA転送=2走査線 (再arm期限127µs) */
 #define NTSCV_CHUNK_SAMPLES (NTSCV_CHUNK_LINES * NTSCV_SAMPLES_PER_LINE) /* 1818 */
 
-/* ロング同期用 (元ドライバのvsync): 同期[0,840) + 黒[840,908) */
+/* ロング同期用 (元ドライバのvsync): 同期[0,840) + 黒[840,909) */
 #define NTSCV_LONG_SYNC_SAMPLES (NTSCV_SAMPLES_PER_LINE - NTSCV_H_SYNC_SAMPLES)
 
 /* 垂直同期スタイル: S_Aのみ元ドライバのロング同期、それ以外は規格EQ/SERR */
@@ -160,7 +161,7 @@ extern "C" {
    同期分離器はパルス幅でH同期とEQを区別するため、EQをH同期幅 (68) にすると
    TVがvsync領域の半ライン中央パルスをH同期として余分に数え、ラインカウンタが
    1フレーム+10ずれる → TV内部の垂直タイミングがH÷535≒58.9Hzでフリーランし、
-   入力60.0716Hzとの差約1.2Hzでフレーム境界のシームが約0.9秒/周でスクロール
+   入力60.0057Hzとの差約1.2Hzでフレーム境界のシームが約0.9秒/周でスクロール
    (実測「1〜2秒」) し、ラップ毎に瞬間的な上下揺れが出るため半幅必須 */
 #define NTSCV_EQ_PULSE_SAMPLES 34      /* 均等化パルス幅 34/14.303MHz ≈ 2.38us */
 #define NTSCV_LINE_HEAD_SAMPLES 172    /* 有効画素の開始位置 (同期+ポーチ類) */
@@ -197,7 +198,7 @@ extern "C" {
 /* IJTEXTモードのVRAM書式 */
 #define NTSCV_IJ_COLS 32
 #define NTSCV_IJ_ROWS 24
-#define NTSCV_IJ_LINES_PER_ROW 9  /* 8ラインフォントを9走査線に引き伸ばし */
+#define NTSCV_IJ_LINES_PER_ROW 9  /* 8ラインフォント+最下段複製 (9ライン目=8ライン目。カーソルは8ライン内) */
 #define NTSCV_IJ_CHAR_SAMPLES 21 /* 1文字のサンプル幅 (単色VIDEO1: 32×21 = 672) */
 #define NTSCV_IJ_ATTR_INVERT 0x80
 #define NTSCV_IJ_ATTR_CURSOR 0x40
@@ -310,7 +311,7 @@ void ntscv_render_boot_init(void);
    ntscv_render_boot_init と ntscv_palette_set (色0-15変更時) から呼ばれる */
 void ntscv_render_palette_changed(void);
 
-/* 2走査線分 (1816サンプル) のチャンクを組み立てる。
+/* 2走査線分 (1818サンプル) のチャンクを組み立てる。
    first_line: チャンク先頭のライン番号 (0..524、チャンク列は+2ずつmod 525で巡回。
    525が奇数のためフレーム境界チャンク (524, 0) は折返し合成し、偶奇パリティは
    フレームごとに反転する)。

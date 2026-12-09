@@ -63,6 +63,13 @@ static struct
     tuh_hid_report_info_t report_info[MAX_REPORT];
 }hid_info[CFG_TUH_HID];
 
+#ifdef MILKJAM_BOOT_TRACE
+static uint8_t hid_trace_reported[CFG_TUH_HID];
+static void hid_trace(const char* s) {
+    while (*s) uart_putc_raw(UART_ID, *s++);
+}
+#endif
+
 static void process_kbd_report(hid_keyboard_report_t const* report);
 static void process_mouse_report(hid_mouse_report_t const* report);
 static void process_generic_report(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len);
@@ -85,6 +92,9 @@ void hid_app_task(void)
 // therefore report_desc = NULL, desc_len = 0
 void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const* desc_report, uint16_t desc_len)
 {
+#ifdef MILKJAM_BOOT_TRACE
+    hid_trace("\r\nBT HID mount\r\n");
+#endif
     printf("HID device address = %d, instance = %d is mounted\r\n", dev_addr, instance);
 
     //   Interface protocol (hid_interface_protocol_enum_t)
@@ -117,12 +127,22 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const* desc_re
 // Invoked when device with hid interface is un-mounted
 void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance)
 {
+#ifdef MILKJAM_BOOT_TRACE
+    hid_trace("\r\nBT HID unmount\r\n");
+    if (instance < CFG_TUH_HID) hid_trace_reported[instance] = 0;
+#endif
     printf("HID device address = %d, instance = %d is unmounted\r\n", dev_addr, instance);
 }
 
 // Invoked when received report from device via interrupt endpoint
 void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len)
 {
+#ifdef MILKJAM_BOOT_TRACE
+    if (instance < CFG_TUH_HID && !hid_trace_reported[instance]) {
+        hid_trace_reported[instance] = 1;
+        hid_trace("\r\nBT HID report\r\n");
+    }
+#endif
     uint8_t const itf_protocol = tuh_hid_interface_protocol(dev_addr, instance);
 
     switch (itf_protocol)

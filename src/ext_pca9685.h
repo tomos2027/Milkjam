@@ -82,6 +82,8 @@ S_INLINE void command_pca9685_setfreq() {
     if (prescale > 255) prescale = 255;
     pca_write_reg(PCA9685_REG_MODE1, PCA9685_MODE1_AI | PCA9685_MODE1_SLEEP); // スリープ
     pca_write_reg(PCA9685_REG_PRE_SCALE, prescale);
+    pca_write_reg(PCA9685_REG_MODE1, PCA9685_MODE1_AI); // スリープ解除 (発振器再起動)
+    sleep_us(500); // 発振器安定待ち (RESTARTは発振器起動後に発行)
     pca_write_reg(PCA9685_REG_MODE1, PCA9685_MODE1_AI | PCA9685_MODE1_RESTART); // 復帰+再始動
 }
 

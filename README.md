@@ -11,7 +11,7 @@ A BASIC for IoT starter kits that integrates WiFi, sensors, ThingsBoard telemetr
 - **Raspberry Pi Pico 2 W** (RP2350A + CYW43439 WiFi, 4MB flash)
 - On Pico 2 W, **GPIO 23/24/25/29 are used by the on-board WiFi chip (CYW43)** and are not available for other purposes (the on-board LED is driven via the WiFi chip; the GP2 LED mapping still works)
 - I2C sensors connect to GP4 (SDA) / GP5 (SCL)
-- External temperature sensor DS18B20: GP27 (shared with IN1, toggle with `EJ "DS18B20",1`)
+- External temperature sensor DS18B20: GP27 (shared with IN1, toggle with `EJ DS18B20 1`)
 - OLED (SSD1306 128x64): shared I2C bus on GP4/GP5 (address 0x3C)
 - RTC (DS3231): shared I2C bus on GP4/GP5
 - **SD card** (FAT32): GP6/8/10/11 + GP7 (card detect) — time-shared with IN3/IN4/OUT1/OUT3/OUT4 (toggle with `SDON`/`SDOFF`)
@@ -31,13 +31,13 @@ BME280 (temp/humidity/pressure) / BH1750 (lux) / LTR390 (lux2/UV) / VL53L0X (dis
 | `SWITCH 3` | **WEB** — NTSC output continues + the same screen is shown in a web browser via the built-in WiFi AP (with keyboard input) | GP3 + WiFi | 157.5MHz |
 
 - `SWITCH 2,1` rotates the TFT by 180°. The mode and rotation are saved to flash and restored on the next boot
-- **WEB display mode** (`SWITCH 3`): while the NTSC composite output keeps running locally, the board becomes a WiFi access point (default SSID `Milkjam-xxxx` / pass `12345678`, change with `EJ "SETAPSSID"` / `EJ "SETAPPASS"`) and serves `http://192.168.4.1`, which shows the **same screen as NTSC in a web browser** and accepts **keyboard input from the browser** (WebSocket, 20fps row-diff updates — animations during RUN stay live; monochrome/zoom VIDEO 1-4 and color VIDEO 9/10 `COLOR`/`PAL`/`ATTR` are reproduced exactly like NTSC). Switching to `SWITCH 0-2` stops the AP and reconnects to the home WiFi if configured (ThingsBoard/NTP pause while the AP is active — see MANUAL.md chapter 3 / MANUAL_JA.md chapter 3)
+- **WEB display mode** (`SWITCH 3`): while the NTSC composite output keeps running locally, the board becomes a WiFi access point (default SSID `Milkjam-xxxx` / pass `12345678`, change with `EJ SETAPSSID` / `EJ SETAPPASS`) and serves `http://192.168.4.1`, which shows the **same screen as NTSC in a web browser** and accepts **keyboard input from the browser** (WebSocket, 20fps row-diff updates — animations during RUN stay live; monochrome/zoom VIDEO 1-4 and color VIDEO 9/10 `COLOR`/`PAL`/`ATTR` are reproduced exactly like NTSC). Switching to `SWITCH 0-2` stops the AP and reconnects to the home WiFi if configured (ThingsBoard/NTP pause while the AP is active — see MANUAL.md chapter 3 / MANUAL_JA.md chapter 3)
 - **LCDON / LCDOFF commands** (new): the TFT LCD (GP12-16) shares pins with the HDMI sock (GP12-19), so they are used **exclusively**
   - `LCDON` — enable the LCD and switch to LCD mode. `SWITCH 0` (HDMI) is blocked afterwards (message only)
   - `LCDOFF` — disable the LCD (switches to HDMI if in LCD mode). `SWITCH 2` (LCD) is blocked afterwards
-  - NTSC (GP3) is always switchable (not a shared pin). The lock state is saved to flash
+  - NTSC (GP3) is always switchable (not a shared pin). The default is LCDOFF (DVI/HDMI); the lock state and display mode are saved to flash and restored on reboot
 - **WS.LED** (WS2812B): ports 0-7 and 9-11 (0=**on-board LED (CYW43)**, 1-6=OUT1-6, 7=LED/GP2, 9-11=OUT9-11 shared with IN2-4). **Driven by PIO**, so long LED tapes do not disturb the display or USB keyboard. Blocked on shared pins (ports 1/3/4/10/11) while SDON. `WS.LED 0,n` toggles the Pico 2 W on-board LED (single-color: lit when any of array [0]-[2] is non-zero)
-- **WS2812 extended commands** (ported from IchigoJam-RP2040Zero-NTSC): `WS.MODE` (pixel data formats 0-3 + offset, mode 3 = 8KB dedicated buffer up to 2730px), `WS.PUT`/`WS.MATRIX`/`WS.XY` (matrix drawing by x,y), `WS.SETUP` (LED count limit / signal invert), `NEO.*` (strip control with RGB555 packed colors and color symbols), `NEOSCROLL.*` (dot-matrix text scrolling), `RGB()` (RGB332 conversion). See `docs/NEO_JA.md` (Japanese)
+- **WS2812 extended commands** (ported from IchigoJam-RP2040Zero-NTSC): `WS.MODE` (pixel data formats 0-3 + offset, mode 3 = 8KB dedicated buffer up to 2730px), `WS.PUT`/`WS.MATRIX`/`WS.XY` (matrix drawing by x,y), `WS.SETUP` (LED count limit / signal invert), `WS.BRIGHTNESS`/`NEO.BRIGHTNESS` (global brightness 0-255), `NEO.*` (strip control with RGB555 packed colors and color symbols), `NEOSCROLL.*` (dot-matrix text scrolling, IchigoJam 8x8 font and `NEOSCROLL.CHR`), `RGB()` (RGB332 conversion). See `docs/NEO_JA.md` (Japanese)
 - **PCA9685 / DISTANCE**: `PCA9685.SETUP/SETFREQ/PWM` (I2C 16ch PWM/servo, `docs/PCA9685_JA.md` in Japanese), `DISTANCE(trig,echo)` (HC-SR04 ultrasonic distance in cm)
 
 ### SD card (`SDON` / `SDOFF`, slots 200-299)
@@ -55,24 +55,24 @@ BME280 (temp/humidity/pressure) / BH1750 (lux) / LTR390 (lux2/UV) / VL53L0X (dis
 - `VER()` = 16130 / `VER(1)` = 9 (RP2350)
 
 ### IOTPAD features (`EJ` commands)
-- **WiFi**: `EJ "SETSSID","SSID"` / `EJ "SETPWD","PASS"` / `EJ "APC"` (connect) / `EJ "SYNCTIME"` (NTP sync + write to RTC)
-- **Sensor values**: `EJ "GETTEMP"` etc. (quotes optional: `EJ GETTEMP`)
+- **WiFi**: `EJ SETSSID SSID` / `EJ SETPWD PASS` / `EJ APC` (connect) / `EJ SYNCTIME` (NTP sync + write to RTC)
+- **Sensor values**: `EJ GETTEMP` etc. (no15d-style unquoted form is standard; legacy quoted/comma forms remain supported)
 - **Assignment to variables/arrays**: `EJ GETTEMP,A` (A=235 for 23.5°C) / `EJ GETTIME,[200]` ([200]-[205]=year/month/day/hour/min/sec)
 - **PAD.IN**: `PAD.IN [100]` — stores all sensor values + RTC time into a 16-value array
-- **ThingsBoard**: `EJ "SETTOKEN","<token>"` then `EJ "SENDTB"` (immediate) / `EJ "SENDTB",60` (auto every 60s). Queued in RAM while WiFi is disconnected
-- **OLED**: 5 screens (environment/experiment/calibration/WiFi/version) × 5 fonts (`EJ "OLEDFONT",0`-`4`), switch screens with `EJ "NEXTSCR"`
-- **Calibration**: `EJ "OFFSETTEMP",1.5` etc. (saved to flash) / `EJ "CALIBEXTTEMP"` (auto calibration)
-- **Others**: `EJ "HELP"` (command list) / `EJ "GETCONF"` (status) / `EJ "GETALL"` (JSON) / `EJ "GETTIME"` / `EJ "SETTIME","2026-10-14T12:00:00"` (JST)
+- **ThingsBoard**: `EJ SETTOKEN <token>` then `EJ SENDTB` (immediate) / `EJ SENDTB 60` (auto every 60s). Queued in RAM while WiFi is disconnected
+- **OLED**: 5 screens (environment/experiment/calibration/WiFi/version) × 5 fonts (`EJ OLEDFONT 0`-`4`), switch screens with `EJ NEXTSCR`
+- **Calibration**: `EJ OFFSETTEMP 1.5` etc. (saved to flash) / `EJ CALIBEXTTEMP` (auto calibration)
+- **Others**: `EJ HELP` (command list) / `EJ GETCONF` (status) / `EJ GETALL` (JSON) / `EJ GETTIME` / `EJ SETTIME 2026-10-14T12:00:00` (JST)
 
 ### Quick start
 ```
-EJ "SETSSID","<SSID>"
-EJ "SETPWD","<password>"
-EJ "APC"            ... connect (IP address shown)
-EJ "SYNCTIME"       ... NTP sync + RTC (time kept even without WiFi)
-EJ "SETTOKEN","<ThingsBoard device access token>"
-EJ "SENDTB"         ... send telemetry -> TB Code:200
-EJ "SENDTB",60      ... auto send every 60s (0=OFF)
+EJ SETSSID <SSID>
+EJ SETPWD <password>
+EJ APC            ... connect (IP address shown)
+EJ SYNCTIME       ... NTP sync + RTC (time kept even without WiFi)
+EJ SETTOKEN <ThingsBoard device access token>
+EJ SENDTB         ... send telemetry -> TB Code:200
+EJ SENDTB 60      ... auto send every 60s (0=OFF)
 PAD.IN [100]
 ? [100],[101],[102],[110],[113]   ... temp/humidity pressure/year/hour
 ```

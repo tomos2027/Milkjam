@@ -27,4 +27,4 @@ Milkjam の IN 端子と GPIO の対応は次のとおりです。
 
 SDON 中は SD カードと共有する IN3・IN4 を読みません。
 IN1 は DS18B20 を使用する場合、
-EJ "DS18B20",1 で OneWire 用に切り替えます。
+EJ DS18B20 1 で OneWire 用に切り替えます。

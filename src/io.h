@@ -212,7 +212,8 @@ void io_init() {
     }
     gpio_init(LED);
     gpio_set_dir(LED, GPIO_OUT);
-    gpio_init(BTN);
+    //起動時のgetSleepFlag()がIJB_btn(0)でADC読みするため、BTNはADCモードにする
+    adc_gpio_init(BTN);
     gpio_pull_up(BTN);
 }
 

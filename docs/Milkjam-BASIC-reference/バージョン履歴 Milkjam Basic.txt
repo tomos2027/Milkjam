@@ -31,3 +31,18 @@
   PCA9685.* (I2C 16ch PWM/サーボ、SETUP/SETFREQ/PWM)、
   DISTANCE() 関数 (HC-SR04 超音波距離センサ、3 回測定最大値)、
   WS.LED ポート 9-11 (OUT9-11=IN2/IN3/IN4 共有ピン) 追加
+・NeoJam 522c507 以降の未反映分を同期:
+  WS.BRIGHTNESS / NEO.BRIGHTNESS (外部 WS2812 の全体輝度 0-255)、
+  NEOSCROLL.TEXT.FONT 6 (IchigoJam 8x8 フォント)、
+  NEOSCROLL.CHR (文字コード指定 1 文字描画)、
+  NEOSCROLL.PRINT の閉じクォート・色文字列処理、
+  IR.IN の括弧なし配列番号・受信割込み・リピートモード保持、
+  BPS 0/省略時の 400kHz 復帰、STOP の次の文からの CONT、
+  PCA9685.SETFREQ の発振器安定待ち、NTSC DMA/IRQ 再初期化の修正
+・EJ コマンドを no15d 標準の引用符なし EJ CMD [ARG] 形式へ統一
+  (空白・コロン・記号を含む引数、OLEDPRINT の空白入り文字列、
+  SET/OFFSET の応答値、OLEDFONT の名前指定、QUEUESTORE/CLS。
+  旧引用符・カンマ・代入・関数形式と LTR390/HEX/WEB AP/PAD.IN は互換維持)
+・LCDON/LCDOFF と表示モードを flash 保存して再起動時に復元。
+  初期/未設定 flash は LCDOFF (DVI) とし、LCDON は全モードから TFT、
+  LCDOFF は TFT 中のみ DVI へ切替

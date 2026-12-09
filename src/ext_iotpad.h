@@ -1,6 +1,6 @@
 //IchigoJam PW: IOTPAD「EJ」コマンドエンジン
-//ichigojam_iotpad_no15e (XIAO ESP32C6版) のUARTコマンド「EJ 」を、
-//BASICコマンド EJ "CMD"[,"ARG"] / 関数 EJ("CMD") として移植したもの
+//ichigojam_iotpad_no15d/no15e (XIAO ESP32C6版) のUARTコマンド「EJ 」を、
+//標準 EJ CMD [ARG] (引用符不要) と既存の引用符・代入・関数形式で利用できるようにしたもの
 //フェーズ2: WiFi設定・接続・NTP時刻同期 (フェーズ3以降でセンサー/OLED/TB送信を追加)
 #ifndef __EXT_IOTPAD_H__
 #define __EXT_IOTPAD_H__
@@ -23,6 +23,13 @@ static void token_getstr_copy(char* buf, int len, bool toupper_mode) {
         i++;
     }
     buf[i] = 0;
+}
+
+static bool iotpad_ej_equal_ignorecase(const char* a, const char* b) {
+    while (*a && *b) {
+        if (basic_toupper(*a++) != basic_toupper(*b++)) return false;
+    }
+    return *a == *b;
 }
 
 //EJの引数取得: 引用符付き文字列、または引用符なしの英数字列を生テキストから読む
@@ -55,6 +62,20 @@ static void token_get_ej_arg(char* buf, int len, bool toupper_mode, bool accept_
     }
     token_back();//引数の先頭まで戻す (pc = lasttoken)
     token_get_ej_arg_raw(buf, len, toupper_mode, accept_comma);
+}
+
+//no15d形式 (EJ CMD arg...) の引数を行末まで取得する。
+//空白・コロン・記号を保持し、末尾の空白だけはtrimする。長すぎる場合は切詰める。
+static void token_get_ej_arg_rest(char* buf, int len) {
+    int i = 0;
+    while (pc[i] && pc[i] != '\r' && pc[i] != '\n') {
+        if (i < len - 1) buf[i] = pc[i];
+        i++;
+    }
+    int n = i < len ? i : len - 1;
+    while (n > 0 && (buf[n - 1] == ' ' || buf[n - 1] == '\t')) n--;
+    buf[n] = 0;
+    pc += i;
 }
 
 //文字列をIOTPAD設定領域へ保存 (flash設定セクタ、NUL埋め)
@@ -164,12 +185,12 @@ static void iotpad_ej_exec(const char* cmd, const char* arg, char* resp, int res
         else snprintf(rtcstr, sizeof rtcstr, "N/A");
         snprintf(resp, resp_len,
             "VER:%s\nSSID:%s\nTOKEN:%s\nIP:%s\nRTC:%s\nQ:%d/%d\nQStore:RAM\n"
-            "Auto:%lus\nRecon:%dmin\nFont:%d=%s\nReset:%s\nLTR390:%s\n"
+            "Auto:%lus\nRecon:%dmin\nFont:%s\nReset:%s\nLTR390:%s\n"
             "OfsTemp:%.1f\nOfsHum:%.1f\nOfsPres:%.1f\nOfsExtTemp1:%.1f\nOfsExtTemp2:%.1f",
             IOTPAD_VERSION, iotpad_ssid, iotpad_token, ip, rtcstr,
             tb_queue_count, TB_QUEUE_CAP,
             (unsigned long)tb_auto_sec, iotpad_reconnect_min,
-            oled_font_index, oled_font_names[oled_font_index],
+            oled_font_names[oled_font_index],
             watchdog_caused_reboot() ? "WDT" : "POR",
             ltr_ok ? "OK" : "NG",
             temp_offset, hum_offset, pres_offset, ext1_offset, ext2_offset);
@@ -243,23 +264,23 @@ static void iotpad_ej_exec(const char* cmd, const char* arg, char* resp, int res
         *num_valid = true;
     }
     //===== SET* (値のオーバーライド) =====
-    else if (strcmp(cmd, "SETTEMP") == 0) { strncpy(tmp_kio, arg, 15); tmp_kio[15] = 0; EJ_RESP("TEMP Set");
-    } else if (strcmp(cmd, "SETEXTTEMP1") == 0) { strncpy(tmp_ondo, arg, 15); tmp_ondo[15] = 0; EJ_RESP("EXTTEMP1 Set");
-    } else if (strcmp(cmd, "SETEXTTEMP2") == 0) { strncpy(tmp_ondoext2, arg, 15); tmp_ondoext2[15] = 0; EJ_RESP("EXTTEMP2 Set");
-    } else if (strcmp(cmd, "SETHUM") == 0) { strncpy(tmp_hum, arg, 15); tmp_hum[15] = 0; EJ_RESP("HUM Set");
-    } else if (strcmp(cmd, "SETPRESS") == 0) { strncpy(tmp_pres, arg, 15); tmp_pres[15] = 0; EJ_RESP("PRESS Set");
-    } else if (strcmp(cmd, "SETLUX") == 0) { strncpy(tmp_lux, arg, 15); tmp_lux[15] = 0; EJ_RESP("LUX Set");
-    } else if (strcmp(cmd, "SETLTRLUX") == 0) { strncpy(tmp_ltrlux, arg, 15); tmp_ltrlux[15] = 0; EJ_RESP("LTRLUX Set");
-    } else if (strcmp(cmd, "SETLTRUV") == 0) { strncpy(tmp_ltruv, arg, 15); tmp_ltruv[15] = 0; EJ_RESP("LTRUV Set");
-    } else if (strcmp(cmd, "SETLTRUVCPS") == 0) { strncpy(tmp_ltruv_cps, arg, 15); tmp_ltruv_cps[15] = 0; EJ_RESP("LTRUVCPS Set");
-    } else if (strcmp(cmd, "SETDISTANCE") == 0) { strncpy(tmp_dist, arg, 15); tmp_dist[15] = 0; EJ_RESP("DIST Set");
+    else if (strcmp(cmd, "SETTEMP") == 0) { strncpy(tmp_kio, arg, 15); tmp_kio[15] = 0; snprintf(resp, resp_len, "TEMP Set:%s", arg);
+    } else if (strcmp(cmd, "SETEXTTEMP1") == 0) { strncpy(tmp_ondo, arg, 15); tmp_ondo[15] = 0; snprintf(resp, resp_len, "EXTTEMP1 Set:%s", arg);
+    } else if (strcmp(cmd, "SETEXTTEMP2") == 0) { strncpy(tmp_ondoext2, arg, 15); tmp_ondoext2[15] = 0; snprintf(resp, resp_len, "EXTTEMP2 Set:%s", arg);
+    } else if (strcmp(cmd, "SETHUM") == 0) { strncpy(tmp_hum, arg, 15); tmp_hum[15] = 0; snprintf(resp, resp_len, "HUM Set:%s", arg);
+    } else if (strcmp(cmd, "SETPRESS") == 0) { strncpy(tmp_pres, arg, 15); tmp_pres[15] = 0; snprintf(resp, resp_len, "PRESS Set:%s", arg);
+    } else if (strcmp(cmd, "SETLUX") == 0) { strncpy(tmp_lux, arg, 15); tmp_lux[15] = 0; snprintf(resp, resp_len, "LUX Set:%s", arg);
+    } else if (strcmp(cmd, "SETLTRLUX") == 0) { strncpy(tmp_ltrlux, arg, 15); tmp_ltrlux[15] = 0; snprintf(resp, resp_len, "LTRLUX Set:%s", arg);
+    } else if (strcmp(cmd, "SETLTRUV") == 0) { strncpy(tmp_ltruv, arg, 15); tmp_ltruv[15] = 0; snprintf(resp, resp_len, "LTRUV Set:%s", arg);
+    } else if (strcmp(cmd, "SETLTRUVCPS") == 0) { strncpy(tmp_ltruv_cps, arg, 15); tmp_ltruv_cps[15] = 0; snprintf(resp, resp_len, "LTRUVCPS Set:%s", arg);
+    } else if (strcmp(cmd, "SETDISTANCE") == 0) { strncpy(tmp_dist, arg, 15); tmp_dist[15] = 0; snprintf(resp, resp_len, "DIST Set:%s", arg);
     }
     //===== OFFSET* =====
-    else if (strcmp(cmd, "OFFSETTEMP") == 0) { temp_offset = atof(arg); iotpad_save_offsets(); EJ_RESP("TmpOfs Set");
-    } else if (strcmp(cmd, "OFFSETHUM") == 0) { hum_offset = atof(arg); iotpad_save_offsets(); EJ_RESP("HumOfs Set");
-    } else if (strcmp(cmd, "OFFSETPRES") == 0) { pres_offset = atof(arg); iotpad_save_offsets(); EJ_RESP("PreOfs Set");
-    } else if (strcmp(cmd, "OFFSETEXTTEMP1") == 0) { ext1_offset = atof(arg); iotpad_save_offsets(); EJ_RESP("Ext1Ofs Set");
-    } else if (strcmp(cmd, "OFFSETEXTTEMP2") == 0) { ext2_offset = atof(arg); iotpad_save_offsets(); EJ_RESP("Ext2Ofs Set");
+    else if (strcmp(cmd, "OFFSETTEMP") == 0) { temp_offset = atof(arg); iotpad_save_offsets(); snprintf(resp, resp_len, "TmpOfs:%s", arg);
+    } else if (strcmp(cmd, "OFFSETHUM") == 0) { hum_offset = atof(arg); iotpad_save_offsets(); snprintf(resp, resp_len, "HumOfs:%s", arg);
+    } else if (strcmp(cmd, "OFFSETPRES") == 0) { pres_offset = atof(arg); iotpad_save_offsets(); snprintf(resp, resp_len, "PreOfs:%s", arg);
+    } else if (strcmp(cmd, "OFFSETEXTTEMP1") == 0) { ext1_offset = atof(arg); iotpad_save_offsets(); snprintf(resp, resp_len, "Ext1Ofs:%s", arg);
+    } else if (strcmp(cmd, "OFFSETEXTTEMP2") == 0) { ext2_offset = atof(arg); iotpad_save_offsets(); snprintf(resp, resp_len, "Ext2Ofs:%s", arg);
     } else if (strcmp(cmd, "OFFSETCLEAR") == 0) {
         temp_offset = hum_offset = pres_offset = ext1_offset = ext2_offset = 0;
         iotpad_save_offsets();
@@ -331,7 +352,7 @@ static void iotpad_ej_exec(const char* cmd, const char* arg, char* resp, int res
             snprintf(resp, resp_len, "Time Set(JST):%04u-%02u-%02uT%02u:%02u:%02u",
                      ry, rmo, rd, rh, rmi, rs);
         } else {
-            EJ_RESP(rtc_ok ? "Format Err" : "RTC N/A");
+            EJ_RESP(rtc_ok ? "Usage: EJ SETTIME YYYY-MM-DDTHH:MM:SS (JST)" : "RTC Not Found");
         }
     }
     //===== DS18B20 ON/OFF (GP27=IN1をDS18B20 OneWireと共有) =====
@@ -382,7 +403,7 @@ static void iotpad_ej_exec(const char* cmd, const char* arg, char* resp, int res
             oled_cursor_x = 0;
             oled_cursor_y = 0;
             oled_buf_clear();
-            oled_buf_send();
+            oled_flush_start();
             EJ_RESP("OLED Direct ON");
         } else { EJ_RESP("OLED Not Found"); }
     } else if (strcmp(cmd, "OLEDOFF") == 0) {
@@ -390,14 +411,14 @@ static void iotpad_ej_exec(const char* cmd, const char* arg, char* resp, int res
         oled_update_display();
         EJ_RESP("OLED Direct OFF");
     } else if (strcmp(cmd, "OLEDCLEAR") == 0) {
-        if (oled_ok) {
+        if (oled_ok && oled_direct) {
             oled_buf_clear();
-            oled_buf_send();
+            oled_flush_start();
             oled_cursor_x = oled_cursor_y = 0;
             EJ_RESP("OLED Cleared");
-        } else { EJ_RESP("OLED Not Found"); }
+        } else { EJ_RESP(oled_ok ? "OLED Direct OFF" : "OLED Not Found"); }
     } else if (strcmp(cmd, "OLEDCUR") == 0) {
-        if (oled_ok) {
+        if (oled_ok && oled_direct) {
             int x = 0, y = 0;
             if (sscanf(arg, "%d,%d", &x, &y) == 2) {
                 oled_cursor_x = x;
@@ -406,20 +427,39 @@ static void iotpad_ej_exec(const char* cmd, const char* arg, char* resp, int res
             } else {
                 EJ_RESP("Usage: EJ OLEDCUR x,y");
             }
-        } else { EJ_RESP("OLED Not Found"); }
+        } else { EJ_RESP(oled_ok ? "OLED Direct OFF" : "OLED Not Found"); }
     } else if (strcmp(cmd, "OLEDFONT") == 0 || strcmp(cmd, "OLEDSIZE") == 0) {
-        if (*arg == 0) {
-            snprintf(resp, resp_len, "Font:%d=%s", oled_font_index, oled_font_names[oled_font_index]);
+        bool size_alias = cmd[4] == 'S'; // OLEDSIZE
+        if (size_alias && !oled_direct) {
+            EJ_RESP(oled_ok ? "OLED Direct OFF" : "OLED Not Found");
+        } else if (strcmp(cmd, "OLEDFONT") == 0 && *arg == 0) {
+            EJ_RESP("Usage: EJ OLEDFONT n : 0=5x7,1=6x12,2=8x13,3=9x15,4=10x20");
         } else {
-            int idx = atoi(arg);
+            int idx = -1;
+            bool numeric = *arg != 0;
+            for (int i = 0; arg[i]; i++) {
+                if (arg[i] < '0' || arg[i] > '9') { numeric = false; break; }
+            }
+            if (numeric) idx = atoi(arg);
+            if (!size_alias && idx < 0) {
+                for (int i = 0; i < 5; i++) {
+                    if (iotpad_ej_equal_ignorecase(arg, oled_font_names[i])) { idx = i; break; }
+                }
+            }
             if (idx >= 0 && idx < 5) {
                 oled_font_index = idx;
                 uint8_t f = (uint8_t)idx;
-                iotpad_save_config(&f, PW_CFG_FONT_OFF, 1);//pad準拠: フォント番号を保存
-                oled_update_display();//即座に再描画
+                iotpad_save_config(&f, PW_CFG_FONT_OFF, 1);
+                if (oled_direct) {
+                    oled_flush_start(); //直接描画の内容は保持したまま分割送信
+                } else {
+                    oled_update_display();
+                }
                 snprintf(resp, resp_len, "Font:%d=%s (saved)", idx, oled_font_names[idx]);
+            } else if (size_alias) {
+                EJ_RESP("Usage: EJ OLEDSIZE 0-4 (=EJ OLEDFONT)");
             } else {
-                EJ_RESP("Usage: EJ OLEDFONT 0-4");
+                EJ_RESP("Usage: EJ OLEDFONT n : 0=5x7,1=6x12,2=8x13,3=9x15,4=10x20");
             }
         }
     } else if (strcmp(cmd, "GETFONT") == 0) {
@@ -428,7 +468,7 @@ static void iotpad_ej_exec(const char* cmd, const char* arg, char* resp, int res
         if (oled_ok && oled_direct) {
             //pad準拠: 実測の描画幅でカーソルを進める
             oled_cursor_x = oled_draw_str(oled_cursor_x, oled_cursor_y, arg);
-            oled_buf_send();
+            oled_flush_start(); //直接描画も1KB一括送信せず分割送信でNTSCを維持
             EJ_RESP("OK");
         } else { EJ_RESP("OLED Direct OFF"); }
     } else if (strcmp(cmd, "OLEDPAGE") == 0 || strcmp(cmd, "NEXTSCR") == 0) {
@@ -441,7 +481,11 @@ static void iotpad_ej_exec(const char* cmd, const char* arg, char* resp, int res
                 if (p >= 1 && p <= 5) oled_current_screen = p;
             }
             snprintf(resp, resp_len, "Page:%d", oled_current_screen);
-            oled_update_display();
+            if (oled_direct) {
+                oled_flush_start();
+            } else {
+                oled_update_display();
+            }
             *num = oled_current_screen;
             *num_valid = true;
         } else { EJ_RESP("OLED Not Found"); }
@@ -636,7 +680,9 @@ static void iotpad_ej_exec(const char* cmd, const char* arg, char* resp, int res
                     ds3231_write(y, mo, d, h, mi, s);
                     iotpad_dbg_str("PW: RTC set\n");//診断
                 }
-                iotpad_format_datetime_jst(resp, resp_len);
+                char dt[32];
+                iotpad_format_datetime_jst(dt, sizeof dt);
+                snprintf(resp, resp_len, "Synced:%s", dt);
                 *num = 1;
             } else {
                 iotpad_dbg_str("PW: SYNCTIME fail\n");//診断
@@ -646,34 +692,38 @@ static void iotpad_ej_exec(const char* cmd, const char* arg, char* resp, int res
             *num_valid = true;
         }
     }
-    //===== キュー保存先 (互換シム) =====
+    //===== キュー保存先 (RAM固定のno15d互換) =====
     else if (strcmp(cmd, "QUEUESTORE") == 0) {
-        EJ_RESP("RAM (fixed)");//PWはRAMキュー固定 (LittleFS非搭載)
+        if (*arg == 0) {
+            snprintf(resp, resp_len, "QStore:RAM (%d/%d) LittleFS:NG", tb_queue_count, TB_QUEUE_CAP);
+        } else if (iotpad_ej_equal_ignorecase(arg, "RAM") || strcmp(arg, "2") == 0) {
+            snprintf(resp, resp_len, "QStore:RAM (saved, cap=%d)", TB_QUEUE_CAP);
+        } else if (iotpad_ej_equal_ignorecase(arg, "LITTLEFS") || iotpad_ej_equal_ignorecase(arg, "FS") || strcmp(arg, "1") == 0) {
+            EJ_RESP("LittleFS not available");
+        } else {
+            EJ_RESP("Usage: EJ QUEUESTORE LITTLEFS|RAM");
+        }
+    } else if (strcmp(cmd, "CLS") == 0) {
+        EJ_RESP("Cleared"); //no15dの履歴クリア互換 (MilkjamはEJ履歴を持たない)
     }
     //===== HELP (全コマンド一覧) =====
     //※IchigoJamフォントは1バイト文字のみ → 純ASCII。511バイト以内 (respサイズ)
     else if (strcmp(cmd, "HELP") == 0) {
         snprintf(resp, resp_len,
-            "=== IchigoJam PW EJ CMD[,arg] ===\n"
-            "GET> GETTEMP/EXT1/EXT2/HUM[2]\n"
-            "     PRESS/LUX/LTRLUX/LTRUV[2]\n"
-            "     CPS/DIST (2=x100)\n"
-            "     GETALL GETTIME GETOFFSET\n"
-            "     GETRESET GETCONF\n"
-            "IN>  EJ GETTEMP,A / GETTEMP,[n]\n"
-            "     EJ GETTIME,[n]=YMD hms\n"
-            "     PAD.IN [n]=16 vals (x10)\n"
-            "SET> SET*10 SETALL SETCLEAR\n"
+            "=== Milkjam EJ <CMD> [arg] ===\n"
+            "GET> GETTEMP/EXTTEMP1/2/HUM/\n"
+            "     PRESS/LUX/DISTANCE[2] GETALL\n"
+            "     LTRLUX/LTRUV/CPS GETTIME\n"
+            "SET> SET* SETALL SETCLEAR\n"
             "OFS> OFFSET* CLEAR CALIBEXTTEMP\n"
             "WiFi> SETSSID/PWD/TOKEN(+HEX)\n"
             "     APC APD APS RECONNECT\n"
-            "     SYNCTIME SETTIME\n"
-            "WEB> SETAPSSID SETAPPASS\n"
-            "     GETAPSSID GETAPPASS\n"
-            "TB>  SENDTB[,sec] (auto)\n"
-            "Q>   GETQUEUE FLUSHQUEUE CLEAR\n"
-            "SYS> VER GETTOKEN OLEDFONT\n"
-            "     DS18B20 QUEUESTORE(RAM)");
+            "RTC> GETTIME SETTIME SYNCTIME\n"
+            "TB> SENDTB [sec] GET/FLUSH/CLEARQUEUE\n"
+            "Q> QUEUESTORE RAM\n"
+            "OLED> ON/OFF/CLEAR/CUR/PRINT/FONT\n"
+            "SYS> VER CLS HELP GETCONF GETRESET\n"
+            "EXT> PAD.IN WEBAP DS18B20");
     } else {
         snprintf(resp, resp_len, "Unknown:%s", cmd);
         return;
@@ -681,8 +731,8 @@ static void iotpad_ej_exec(const char* cmd, const char* arg, char* resp, int res
     #undef EJ_RESP
 }
 
-//EJ "CMD"[,"ARG"] — コマンド形式
-//引数なし/文字列引数 → 応答を画面に表示 (従来動作)
+//EJ CMD [ARG] — no15d標準の引用符なし形式。EJ "CMD"[,"ARG"] も互換維持
+//引数なし/文字列引数 → 応答を画面に表示
 //カンマ後に変数/配列 → 代入形式: コマンドの数値結果を代入し画面出力なし (例: EJ GETTEMP,A / EJ GETTEMP,[100])
 //※EJ GETTIME,[n]は配列6スロット (年月日時分秒、JST) に代入 (PAD.INと同一形式)
 S_INLINE void command_ej() {
@@ -699,45 +749,67 @@ S_INLINE void command_ej() {
     bool has_target = false;
     bool target_is_array = false;
     int target_idx = 0;//VAR: var[]インデックス(102-127) / ARRAY: 配列インデックス
-    Token t; Token_get(t);
-    if (t.code == TOKEN_COMMA) {
-        Token_get(t);
-        //代入形式の対象コマンド判定 (数値結果を返す系のみ。
-        //  SETTOKEN/SETSSID等の値引数コマンドが代入と誤認されないための防御)
-        bool value_cmd = strncmp(cmd, "GET", 3) == 0
-            || strcmp(cmd, "SYNCTIME") == 0
-            || strcmp(cmd, "SENDTB") == 0
-            || strcmp(cmd, "OLEDPAGE") == 0
-            || strcmp(cmd, "NEXTSCR") == 0
-            || strcmp(cmd, "RECONNECT") == 0
-            || strcmp(cmd, "FLUSHQUEUE") == 0
-            || strcmp(cmd, "DS18B20") == 0;
-        if (value_cmd && t.code == TOKEN_VAR) {
-            //変数代入: 「1文字で行末」のみ代入先とする (EJ GETTEMP,A)
-            //※それ以外 (EJ SETTOKEN,G8vPq... 等) はraw文字列引数として読み直す
-            char* arg_start = lasttoken;
-            Token t2; Token_get(t2);
-            if (t2.code == TOKEN_NULL || t2.code == TOKEN_ELSE) {
-                token_back();//先読みした行末トークンを戻す
-                has_target = true;
-                target_is_array = false;
-                target_idx = t.value;// A-Z → var[102..127]
-            } else {
-                pc = arg_start;//変数文字を含む識別子 → raw文字列引数
-                token_get_ej_arg_raw(arg, sizeof arg, false, true);
+
+    //no15d形式: コマンド名の後に空白があれば、次の引数を行末まで読む。
+    //カンマ形式 (代入形式を含む) と、コロン直後の次文は従来のパーサへ渡す。
+    bool spaced_arg = false;
+    char* sep = pc;
+    while (*sep == ' ' || *sep == '\t') sep++;
+    if (sep != pc && *sep && *sep != ',' && *sep != ':') {
+        pc = sep;
+        if (*pc == '"') {
+            Token ts; Token_get(ts);
+            if (ts.code != TOKEN_STRING) {
+                command_error(ERR_SYNTAX_ERROR);
+                return;
             }
-        } else if (value_cmd && t.code == TOKEN_ARRAY) {
-            //Token_get(TOKEN_ARRAY)は'['を消費済みでpcは括弧内 → そのままindex解析 (command_letと同一パターン)
-            target_idx = token_getArrayIndex();
-            IJB_ERR_CHK();
-            has_target = true;
-            target_is_array = true;
+            token_getstr_copy(arg, sizeof arg, false);
+        } else {
+            token_get_ej_arg_rest(arg, sizeof arg);
+        }
+        spaced_arg = true;
+    }
+
+    Token t;
+    if (!spaced_arg) {
+        Token_get(t);
+        if (t.code == TOKEN_COMMA) {
+            Token_get(t);
+            //代入形式の対象コマンド判定 (数値結果を返す系のみ。
+            //  SETTOKEN/SETSSID等の値引数コマンドが代入と誤認されないための防御)
+            bool value_cmd = strncmp(cmd, "GET", 3) == 0
+                || strcmp(cmd, "SYNCTIME") == 0
+                || strcmp(cmd, "SENDTB") == 0
+                || strcmp(cmd, "OLEDPAGE") == 0
+                || strcmp(cmd, "NEXTSCR") == 0
+                || strcmp(cmd, "RECONNECT") == 0
+                || strcmp(cmd, "FLUSHQUEUE") == 0
+                || strcmp(cmd, "DS18B20") == 0;
+            if (value_cmd && t.code == TOKEN_VAR) {
+                //変数代入: 「1文字で行末」のみ代入先とする (EJ GETTEMP,A)
+                char* arg_start = lasttoken;
+                Token t2; Token_get(t2);
+                if (t2.code == TOKEN_NULL || t2.code == TOKEN_ELSE) {
+                    token_back();//先読みした行末トークンを戻す
+                    has_target = true;
+                    target_is_array = false;
+                    target_idx = t.value;// A-Z → var[102..127]
+                } else {
+                    pc = arg_start;//変数文字を含む識別子 → raw文字列引数
+                    token_get_ej_arg_raw(arg, sizeof arg, false, true);
+                }
+            } else if (value_cmd && t.code == TOKEN_ARRAY) {
+                target_idx = token_getArrayIndex();
+                IJB_ERR_CHK();
+                has_target = true;
+                target_is_array = true;
+            } else {
+                token_back();
+                token_get_ej_arg(arg, sizeof arg, false, true);//値引数: 小文字を保持・カンマ可
+            }
         } else {
             token_back();
-            token_get_ej_arg(arg, sizeof arg, false, true);//値引数: 小文字を保持・カンマ可
         }
-    } else {
-        token_back();
     }
     token_end();
     IJB_ERR_CHK();

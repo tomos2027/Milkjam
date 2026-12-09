@@ -14,6 +14,7 @@ NEOSCROLL.TEXT.FONT <n>
 NEOSCROLL.TEXT.BRIGHTNESS <b>
 NEOSCROLL.BRIGHTNESS <b>
 NEOSCROLL.PRINT "<text>"{,"<colors>"}
+NEOSCROLL.CHR <x>,<y>,<code>{,<color>}
 NEOSCROLL.SHOW <x>,<y>
 NEOSCROLL.LIMITS <x1>{,<x2>{,<y1>{,<y2>}}}
 NEOSCROLL.SYNC
@@ -40,5 +41,11 @@ SCROLL/OSCILLATE は呼出ごとに 1px スクロール
 (関数形式は周回/始点復帰時に 1 を返す)。
 MODE 0=右→左 1=下→上 2=左→右 3=上→下。
 SETUP 前の他のコマンドは Illegal argument です。
-SPRITESHEET/SPRITE (BMP 描画) は非対応、フォントは内蔵 5 種。
+SPRITESHEET/SPRITE (BMP 描画) は非対応、フォントは内蔵 5 種 +
+IchigoJam 8x8 フォント (TEXT.FONT 6)。
+TEXT.FONT 6 は IchigoJam 本体と同じ 8x8 フォントで、カナ・記号・
+図形文字・PCG (#E0-#FF) を含む全 256 コードに対応します。
+NEOSCROLL.CHR <x>,<y>,<code>{,<color>} は文字コード指定で 1 文字
+描画します (code 0-255、color 省略時は白。常に IchigoJam 8x8
+フォントを使用し、TEXT.FONT の選択は変更しません)。
 詳細は docs/NEO_JA.md を参照して下さい。

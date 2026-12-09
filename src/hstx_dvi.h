@@ -331,6 +331,8 @@ void hstx_core1_main() {
     psg_audio_core1_setup();//音声用の生ハードウェアアラーム+18µs常駐タイマー (core1上で動く)
     dbg_str("[C1] cmd wait\r\n");
     while (true) {
+        //NTSC中のSAVE/KBD/設定保存をcore1で実行する
+        core1_flash_poll();
         //コマンドはSIO FIFOではなくメモリフラグで受け取る (ロックアウト用FIFO割込みが
         //通常コマンドを読み捨てるため。詳細はhstx_core_cmdの定義コメントを参照)
         if (hstx_core_cmd) {
@@ -349,7 +351,8 @@ void hstx_core1_main() {
             __dmb();
             __sev();
         }
-        __wfe();
+        //WFEはSEVを取りこぼしてSAVE要求を処理しないまま眠ることがあるため常時ポーリング
+        tight_loop_contents();
     }
 }
 

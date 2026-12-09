@@ -5,25 +5,33 @@ Milkjam Basic
 IOTPAD 機能の各種コマンドを実行します。
 
 [ コマンド 書式 ]
-EJ "<コマンド>"{,"<引数>"}
-EJ <コマンド>{,<引数>}
-EJ <コマンド>,<変数>
-EJ(<コマンド>)
+EJ <コマンド>{ <引数>}                  (no15d標準形式)
+EJ "<コマンド>"{,"<引数>"}          (既存形式の互換)
+EJ <コマンド>,<変数>                (数値結果の代入)
+EJ(<コマンド>)                        (数値結果を返す関数形式)
 
 [ 例 ]
-EJ "SETSSID","MYWIFI"
-EJ "APC"
+EJ SETSSID MYWIFI
+EJ APC
 EJ GETTEMP,A
+EJ OLEDPRINT Hello world
+EJ SETTIME 2025-06-21T10:30:00
 ?EJ("GETTEMP2")
 
 [ 解説 ]
 WiFi・時刻・センサー・ThingsBoard・OLED を操作する
 IOTPAD 機能のコマンドを実行します。
-引用符は省略できます (EJ APC と EJ "APC" は同じ)。
-コマンド名は大文字化して一致判定します。
+標準は no15d と同じく、コマンド名と引数を空白で区切る
+引用符なしの形式です。コマンド名は大文字化して判定し、
+引数の大文字・小文字・空白・コロン・記号は保持します。
 
-【コマンド形式】 EJ "<コマンド>"{,"<引数>"}
-結果を画面に表示します。
+OLEDPRINT Hello world のように空白を含む文字列や、
+SETTIME のコロンを含む時刻も引用符なしで指定できます。
+空白区切り形式の引数は行末まで読み込みます。
+BASICの次の文を続ける場合は次の行に書いて下さい。
+
+既存形式 EJ "SETSSID","MYWIFI" や、カンマ区切りの
+EJ SETSSID,MYWIFI も互換のため使用できます。
 
 【代入形式】 EJ <コマンド>,<変数>
 数値結果を変数・配列へ代入し、画面出力しません。
@@ -49,10 +57,10 @@ EJ GETTIME,[n] は配列 6 スロット [n]～[n+5] に
                Connect Failed:<link 状態>
     APD        切断
     APS        接続状態 (1/0)
-    RECONNECT{,<分>}  自動再接続間隔 (0=OFF、フラッシュ保存)
-    SYNCTIME   NTP 時刻同期 + RTC 書込 (同期済みなら即座に返す)
+    RECONNECT{ <分>}  自動再接続間隔 (0=OFF、フラッシュ保存)
+    SYNCTIME   NTP 時刻同期 + RTC 書込 → Synced:<日時>
     GETTIME    RTC 時刻を JST YYYY-MM-DDTHH:MM:SS で表示
-    SETTIME "YYYY-MM-DDTHH:MM:SS"  JST 指定で RTC へ書込
+    SETTIME YYYY-MM-DDTHH:MM:SS  JST 指定で RTC へ書込
     GETIP / GETSSID / GETPWD / GETTOKEN   設定値表示
 
   センサー値取得 (表示値=実数値、代入値=0.1 単位。
@@ -73,37 +81,43 @@ EJ GETTIME,[n] は配列 6 スロット [n]～[n+5] に
     SETTEMP / SETEXTTEMP1 / SETEXTTEMP2 / SETHUM / SETPRESS /
     SETLUX / SETLTRLUX / SETLTRUV / SETLTRUVCPS / SETDISTANCE <値>
         値を文字列キャッシュに固定 (以降の GET*・送信はこの値)
+        応答は TEMP Set:<値> 等の設定値付きです
     SETALL     現在値を全キャッシュへ一括保存
     SETCLEAR   キャッシュ全解除
     OFFSETTEMP / OFFSETHUM / OFFSETPRES / OFFSETEXTTEMP1 /
     OFFSETEXTTEMP2 <float>
-        オフセット設定 (フラッシュ保存)
+        オフセット設定 (フラッシュ保存、応答は TmpOfs:<値> 等)
     OFFSETCLEAR  全オフセット = 0
     GETOFFSET  オフセット 5 種の表示
     CALIBEXTTEMP  外気温 1 を基準に本体温度と外気温 2 を自動較正
-    DS18B20{,0/1}  GP27 の OneWire/IN1 切替 (フラッシュ保存)
+    DS18B20{ 0/1}  GP27 の OneWire/IN1 切替 (フラッシュ保存)
 
   ThingsBoard:
     SENDTB            即時送信 → TB Code:200
-    SENDTB,<秒>       自動送信間隔 (0=OFF、フラッシュ保存)
+    SENDTB <秒>       自動送信間隔 (0=OFF、フラッシュ保存)
     GETQUEUE          Queue:n/8 (RAM)
     FLUSHQUEUE        キュー全送信 → Flushed:n (未接続=No WiFi)
     CLEARQUEUE        キュー全消去
-    QUEUESTORE        保存先表示 (常に RAM (fixed))
+    QUEUESTORE        保存先表示 (QStore:RAM、LittleFS:NG)
+    QUEUESTORE RAM    RAM キューを選択 (常にRAM)
+    QUEUESTORE LITTLEFS → LittleFS not available
 
   OLED 制御:
     OLEDON / OLEDOFF  直接描画モードの開始/終了
-    OLEDCLEAR         画面クリア+カーソル原点
-    OLEDCUR x,y       カーソル設定 (baseline 座標系)
-    OLEDPRINT / OLED <テキスト>  直接描画
-    OLEDFONT{,0-4}    フォント切替 (5x7/6x12/8x13 標準/9x15/10x20)
+    OLEDCLEAR         画面クリア+カーソル原点 (直接描画モード中)
+    OLEDCUR x,y       カーソル設定 (baseline 座標系、直接描画モード中)
+    OLEDPRINT / OLED <テキスト>  直接描画 (直接描画モード中)
+    OLEDFONT 0-4      フォント切替 (5x7/6x12/8x13 標準/9x15/10x20)
+    OLEDFONT 8x13     フォント名でも指定可能
     GETFONT           現在のフォント表示
-    OLEDPAGE,1-5 / NEXTSCR  画面切替 (5 画面を巡回)
+    OLEDSIZE 0-4      OLEDFONT の互換エイリアス (直接描画モード中)
+    OLEDPAGE 1-5 / NEXTSCR  画面切替 (5 画面を巡回)
 
   その他:
     VER        IOTPAD バージョン (1.0.0.00)
     GETCONF    総合状態表示
     GETRESET   リセット原因 (POR=電源投入 / WDT=ウォッチドッグ)
+    CLS        Cleared を返す (no15dの履歴クリア互換)
     HELP       全コマンド一覧
 
 未定義のコマンドは Unknown:<コマンド> を表示します。

@@ -32,7 +32,7 @@ Milkjam (IchigoJam BASIC 1.6.1 4K版ベース / Raspberry Pi Pico 2 W) の使用
 | NTSCコンポジット出力 | GP3 | IchigoJam_Pと同一 (75Ω+560pFの回路でビデオ端子へ) |
 | **SDカード (FAT32)** | **GP6/8/10/11 + GP7** | CS=GP6、検出=GP7、MISO=GP8、CLK=GP10、MOSI=GP11 (IN3/IN4/OUT1/OUT3/OUT4と時分割共有、SDON/SDOFFで切替) |
 | I2Cバス (センサー・OLED・RTC) | GP4 (SDA) / GP5 (SCL) | 3.3V、プルアップは基板側または内蔵 |
-| 外部温度センサー DS18B20 | GP27 | IN1入力と共有 (`EJ "DS18B20",1` で切替、要4.7kΩプルアップ) |
+| 外部温度センサー DS18B20 | GP27 | IN1入力と共有 (`EJ DS18B20 1` で切替、要4.7kΩプルアップ) |
 | 基板LED | GP2 | 心拍表示 (約1Hz点滅=正常稼働、約8Hz高速点滅=ハードフォルト) |
 | **WiFiチップ (CYW43) 専用** | **GP23/24/25/29** | **他の用途には使用不可** (Pico 2 W固有の制約) |
 | USBキーボード | Type-Cポート直結 | USBホスト |
@@ -66,22 +66,16 @@ WS.LED (WS2812B): ポート1-7 (OUT1-6＋LED/GP2)。PIO送信のため表示やU
 
 ### 起動シーケンス
 1. タイトル表示: `Milkjam 1.6.1 (IchigoJam BASIC by jig.jp)`
-2. WiFi初期化 (`PW: cyw43 init OK` / 約1〜2秒、表示は維持)
+2. WiFi初期化 (約1〜2秒、表示は維持)
 3. SSID保存済みなら自動接続開始 (安定後約3秒でNTP同期、成功でRTCへ書込)
-4. センサー/OLED初期化 (`PW: BME280 OK` 等、1秒ごとに定期読み取り開始)
+4. センサー/OLED初期化 (1秒ごとに定期読み取り開始)
 
-### UART診断 (GP0 TX、115200bps)
+### UARTハードフォルト診断 (GP0 TX、115200bps)
+
+通常の起動・WiFi・センサー・PSG診断ログは出力しません。ハードフォルト時だけ次を出力します。
 
 | メッセージ | 意味 |
 |---|---|
-| `PW: cyw43 init OK` / `FAIL` | WiFiチップ初期化 |
-| `PW: link=3 (Ns)` | 接続待機中の状態 (3=IP取得済み、-2=SSID未発見、-3=パスワード誤り) |
-| `PW: sntp start` / `PW: NTP recv` | NTP同期の開始/応答受信 |
-| `PW: SYNCTIME ok` / `fail` | EJ "SYNCTIME"の結果 |
-| `PW: RTC set` | RTC (DS3231) への時刻書込 |
-| `PW: OLED OK` / `FAIL` | OLED認識 |
-| `PW: BME280 OK` 等 | 各センサー認識 (BH1750/LTR390/VL53L0X/DS3231/DS18B20) |
-| `PW: TB auto OK` / `err` | ThingsBoard自動送信結果 |
 | `HF core=0 pc=... cfsr=...` | ハードフォルト発生時のレジスタダンプ (詳細はトラブルシュート) |
 
 ### LED診断
@@ -152,14 +146,15 @@ SWITCH 0 〜 2       … AP+Webサーバーを停止。保存済みSSIDがあれ
 - 同時に接続できるのは1クライアント (**後から接続したブラウザが優先**、先の接続は切断されます)。
   切断時は自動再接続 (1.5〜8秒のバックオフ)。画面下の`[再接続]`/`[再読み込み]`ボタンで手動復旧も可能
 - AP中はインターネットに接続できないため、ThingsBoard送信/NTP時刻同期は停止します
-  (`SWITCH 0〜2` に戻すと自動再開)。`EJ "APC"` は「AP Mode Active」と表示されて実行されません
-  (APを止めるには `SWITCH 0〜2` に戻すか `EJ "APD"`)
-- AP設定は `EJ "SETAPSSID"` / `EJ "SETAPPASS"` で変更できます (flash保存、次回のAP起動から有効)
+  (`SWITCH 0〜2` に戻すと自動再開)。`EJ APC` は「AP Mode Active」と表示されて実行されません
+  (APを止めるには `SWITCH 0〜2` に戻すか `EJ APD`)
+- AP設定は `EJ SETAPSSID` / `EJ SETAPPASS` で変更できます (flash保存、次回のAP起動から有効)
 
 ### HDMI/LCDピン排他 (`LCDON` / `LCDOFF`)
 
 TFT液晶 (GP12-16) はDVI (HDMI sock、GP12-19) と**ピンを共用**するため、誤ったモードに切り替えて
-信号を流さないよう**排他で使用**します (安全担保)。排他状態はflashに保存され、再起動後も維持されます。
+信号を流さないよう**排他で使用**します (安全担保)。排他状態と表示モードはflashに保存され、再起動後も維持されます。
+初期状態 (flash未設定) は**LCDOFF**で、DVI (HDMI) で起動します。
 
 | コマンド | 動作 |
 |---|---|
@@ -170,7 +165,7 @@ TFT液晶 (GP12-16) はDVI (HDMI sock、GP12-19) と**ピンを共用**するた
   - LCDON中の`SWITCH 0` → `HDMI disabled (LCDOFF to use)`
   - LCDOFF中の`SWITCH 2` → `LCD disabled (LCDON to use)`
 - **NTSC (GP3) は排他ピンではないため、どちらの状態でも切替可能**
-- NTSCモード中に`LCDON`/`LCDOFF`すると、排他設定だけ変更してモードはそのまま (LCDON後に`SWITCH 2`でLCDへ)
+- `LCDON`はNTSC/WEBモード中でもLCD (TFT) へ切り替わります。`SWITCH 1`/`SWITCH 3`でNTSC/WEBへ戻した場合もLCDON状態は維持されます
 
 ### TFT液晶 (ILI9341) の配線
 
@@ -228,72 +223,75 @@ FAT32形式のSDカード (≤32GB推奨、SDXCはFAT32で再フォーマット)
 
 ## 5. EJコマンドリファレンス
 
-**基本形式**: `EJ "CMD"[,"ARG"]` — 引用符は省略可能 (`EJ CMD` / `EJ CMD,ARG`)。応答は画面に表示されます。
+**標準形式**: `EJ CMD [ARG]` — no15dと同じく引用符なしで、コマンド名と引数を空白で区切ります。引数は行末まで読み、大文字・小文字・空白・コロン・記号を保持します。既存の `EJ "CMD"[,"ARG"]` / `EJ CMD,ARG` 形式も互換のため使用できます。
 
 ### WiFi / 時刻
 | コマンド | 説明 |
 |---|---|
-| `EJ "SETSSID","<ssid>"` | SSID保存 (flash不揮発) |
-| `EJ "SETPWD","<pass>"` | パスワード保存 |
-| `EJ "SETTOKEN","<token>"` | ThingsBoardアクセストークン保存 |
-| `EJ "SETSSIDHEX"/"SETPWDHEX"/"SETTOKENHEX","<hex>"` | 16進入力 (小文字・記号混在を正確に入力: 2桁×Nバイト) |
-| `EJ "APC"` | 接続開始 (最大15秒待機、link状態を表示。**AP動作中は実行不可**) |
-| `EJ "APD"` | 切断 (**AP動作中はAP停止→家のWiFiへ自動再接続**) |
-| `EJ "APS"` | 接続状態表示 (1/0) |
-| `EJ "SETAPSSID","<ssid>"` | **Web表示モード (SWITCH 3) のAP SSID保存** (未設定時は既定 `Milkjam-xxxx`) |
-| `EJ "SETAPPASS","<pass>"` | **Web表示モードのAPパスワード保存** (8〜64文字、未設定時は `12345678`) |
-| `EJ "GETAPSSID"` / `EJ "GETAPPASS"` | **Web表示モードのAP設定値表示** |
-| `EJ "RECONNECT"` / `EJ "RECONNECT",<min>` | 自動再接続間隔 (0=OFF、分) |
-| `EJ "SYNCTIME"` | NTP時刻同期 + **RTCへ自動書込** (同期済みなら即座に現在時刻を返す) |
-| `EJ "GETTIME"` | RTCからJST時刻 `YYYY-MM-DDTHH:MM:SS` |
-| `EJ "SETTIME","2026-10-14T12:00:00"` | JST指定でRTCへ書込 |
-| `EJ "GETIP"` / `GETSSID` / `GETPWD` / `GETTOKEN` | 設定値表示 |
+| `EJ SETSSID <ssid>` | SSID保存 (flash不揮発) |
+| `EJ SETPWD <pass>` | パスワード保存 |
+| `EJ SETTOKEN <token>` | ThingsBoardアクセストークン保存 |
+| `EJ SETSSIDHEX/SETPWDHEX/SETTOKENHEX <hex>` | 16進入力 (小文字・記号混在を正確に入力: 2桁×Nバイト) |
+| `EJ APC` | 接続開始 (最大15秒待機、link状態を表示。**AP動作中は実行不可**) |
+| `EJ APD` | 切断 (**AP動作中はAP停止→家のWiFiへ自動再接続**) |
+| `EJ APS` | 接続状態表示 (1/0) |
+| `EJ SETAPSSID <ssid>` | **Web表示モード (SWITCH 3) のAP SSID保存** (未設定時は既定 `Milkjam-xxxx`) |
+| `EJ SETAPPASS <pass>` | **Web表示モードのAPパスワード保存** (8〜64文字、未設定時は `12345678`) |
+| `EJ GETAPSSID` / `EJ GETAPPASS` | **Web表示モードのAP設定値表示** |
+| `EJ RECONNECT` / `EJ RECONNECT <min>` | 自動再接続間隔 (0=OFF、分) |
+| `EJ SYNCTIME` | NTP時刻同期 + **RTCへ自動書込** → `Synced:<日時>` |
+| `EJ GETTIME` | RTCからJST時刻 `YYYY-MM-DDTHH:MM:SS` |
+| `EJ SETTIME 2026-10-14T12:00:00` | JST指定でRTCへ書込 |
+| `EJ GETIP` / `GETSSID` / `GETPWD` / `GETTOKEN` | 設定値表示 |
 
 ### センサー値取得 (GET系)
 | コマンド | 表示 | 代入値 (×10系) |
 |---|---|---|
-| `EJ "GETTEMP"` | `23.5` | 235 (0.1℃単位) |
-| `EJ "GETEXTTEMP1"` / `"GETEXTTEMP2"` | `22.1` 等 | ×10 (DS18B20 1本目/2本目) |
-| `EJ "GETHUM"` | `45.2` | ×10 (0.1%RH) |
-| `EJ "GETPRESS"` | `1013.25` | ×10 (**0.1hPa単位**=10132) |
-| `EJ "GETLUX"` | `120` | lux整数値 (BH1750) |
-| `EJ "GETLTRLUX"` | `45.3` | ×10 (LTR390照度2) |
-| `EJ "GETLTRUV"` | UV指数相当 | ×10 |
-| `EJ "GETLTRUVCPS"` | `123` | cps値 (LTR390 UVカウント) |
-| `EJ "GETDISTANCE"` | `45.6` | ×10 (0.1cm、無効=0) |
+| `EJ GETTEMP` | `23.5` | 235 (0.1℃単位) |
+| `EJ GETEXTTEMP1` / `GETEXTTEMP2` | `22.1` 等 | ×10 (DS18B20 1本目/2本目) |
+| `EJ GETHUM` | `45.2` | ×10 (0.1%RH) |
+| `EJ GETPRESS` | `1013.25` | ×10 (**0.1hPa単位**=10132) |
+| `EJ GETLUX` | `120` | lux整数値 (BH1750) |
+| `EJ GETLTRLUX` | `45.3` | ×10 (LTR390照度2) |
+| `EJ GETLTRUV` | UV指数相当 | ×10 |
+| `EJ GETLTRUVCPS` | `123` | cps値 (LTR390 UVカウント) |
+| `EJ GETDISTANCE` | `45.6` | ×10 (0.1cm、無効=0) |
 
 - `GETxxx2` 形は×100の数値 (例: `GETTEMP2` → 2350)。関数形式 `?EJ("GETTEMP2")` も可 (引用符なし `?EJ(GETTEMP2)` 動作)
-- **SET*値キャッシュ**: `EJ "SETTEMP","25"` 等で値を固定、`EJ "SETCLEAR"` で解除、`EJ "SETALL"` で現在値を一括キャッシュ
-- **オフセット較正**: `EJ "OFFSETTEMP",1.5` 等5種 (flash不揮発)、`EJ "GETOFFSET"` 表示、`EJ "OFFSETCLEAR"` 全消去、`EJ "CALIBEXTTEMP"` で外気温1を基準に本体温度と外気温2を自動較正
+- **SET*値キャッシュ**: `EJ SETTEMP 25` 等で値を固定 (`TEMP Set:25`)、`EJ SETCLEAR` で解除、`EJ SETALL` で現在値を一括キャッシュ
+- **オフセット較正**: `EJ OFFSETTEMP 1.5` 等5種 (flash不揮発、`TmpOfs:1.5`)、`EJ GETOFFSET` 表示、`EJ OFFSETCLEAR` 全消去、`EJ CALIBEXTTEMP` で外気温1を基準に本体温度と外気温2を自動較正
 
 ### ThingsBoard
 | コマンド | 説明 |
 |---|---|
-| `EJ "SENDTB"` | 即時送信 → `TB Code:200` (SET*キャッシュ優先、送信後キャッシュクリア) |
-| `EJ "SENDTB",<sec>` | 自動送信間隔設定 (flash不揮発、`0`=OFF) |
-| `EJ "GETQUEUE"` | `Queue:n/8 (RAM)` オフラインキュー状況 |
-| `EJ "FLUSHQUEUE"` | キュー全送信 → `Flushed:n` |
-| `EJ "CLEARQUEUE"` | キュー全消去 |
+| `EJ SENDTB` | 即時送信 → `TB Code:200` (SET*キャッシュ優先、送信後キャッシュクリア) |
+| `EJ SENDTB <sec>` | 自動送信間隔設定 (flash不揮発、`0`=OFF) |
+| `EJ GETQUEUE` | `Queue:n/8 (RAM)` オフラインキュー状況 |
+| `EJ FLUSHQUEUE` | キュー全送信 → `Flushed:n` |
+| `EJ CLEARQUEUE` | キュー全消去 |
+| `EJ QUEUESTORE` / `EJ QUEUESTORE RAM` | 保存先表示/RAM選択 (LittleFS指定時は `LittleFS not available`) |
 
 WiFi未接続時の`SENDTB`は取得時刻付きJSONをキューへ (`Queued(n)`)。最大8件、満杯時は最古を破棄。
 
 ### OLED制御
 | コマンド | 説明 |
 |---|---|
-| `EJ "OLEDFONT",0〜4` | フォント切替 5x7 / 6x12 / **8x13 (標準)** / 9x15 / 10x20 (flash保存) |
-| `EJ "OLEDPAGE",1〜5` / `EJ "NEXTSCR"` | 画面切替 |
-| `EJ "OLEDON"` / `"OLEDOFF"` | 直接描画モード (5画面表示を停止/再開) |
-| `EJ "OLEDCUR",x,y` / `"OLEDCLEAR"` / `"OLEDPRINT","text"` | 直接描画 ( baseline座標系) |
+| `EJ OLEDFONT 0`〜`4` / `EJ OLEDFONT 8x13` | フォント切替 5x7 / 6x12 / **8x13 (標準)** / 9x15 / 10x20 (番号・名前で指定、flash保存) |
+| `EJ GETFONT` | 現在のフォント表示 |
+| `EJ OLEDPAGE 1`〜`5` / `EJ NEXTSCR` | 画面切替 |
+| `EJ OLEDON` / `EJ OLEDOFF` | 直接描画モード (5画面表示を停止/再開) |
+| `EJ OLEDCUR x,y` / `EJ OLEDCLEAR` / `EJ OLEDPRINT Hello world` | 直接描画モード中の描画 (baseline座標系、空白入り文字列可) |
 
 ### その他
 | コマンド | 説明 |
 |---|---|
-| `EJ "DS18B20",1` / `0` | GP27をDS18B20用/IN1用に切替 (flash保存) |
-| `EJ "GETALL"` | 全センサー値JSON一括 |
-| `EJ "GETCONF"` | 総合状態 (VER/SSID/TOKEN/IP/RTC/キュー/Auto/Recon/Font/Reset/オフセット) |
-| `EJ "GETRESET"` | リセット原因 (`POR`=電源投入 / `WDT`=ウォッチドッグ) |
-| `EJ "HELP"` | 全コマンド一覧 |
-| `EJ "VER"` | バージョン |
+| `EJ DS18B20 1` / `0` | GP27をDS18B20用/IN1用に切替 (flash保存) |
+| `EJ GETALL` | 全センサー値JSON一括 |
+| `EJ GETCONF` | 総合状態 (VER/SSID/TOKEN/IP/RTC/キュー/Auto/Recon/Font/Reset/オフセット) |
+| `EJ GETRESET` | リセット原因 (`POR`=電源投入 / `WDT`=ウォッチドッグ) |
+| `EJ CLS` | `Cleared` を返す (no15dの履歴クリア互換) |
+| `EJ HELP` | 全コマンド一覧 |
+| `EJ VER` | バージョン |
 
 ---
 
@@ -337,25 +335,25 @@ EJ SYNCTIME,A    → A=1 (同期成功) / 0
 
 ## 8. OLED画面リファレンス
 
-`EJ "OLEDPAGE",n` / `EJ "NEXTSCR"` で5画面を巡回します。
+`EJ OLEDPAGE n` / `EJ NEXTSCR` で5画面を巡回します。
 
 | 画面 | 内容 |
 |---|---|
 | 1 環境 | 日付 / `JST hh:mm (曜日)` / 温度+外気温 / 湿度+気圧 / 照度+UV |
 | 2 実験 | 外気温1 / 外気温2 / 照度 / 照度2 / `CPS:n D:n.n` |
-| 3 較正 | 5種のオフセット値 (`EJ "OFFSET*"`で変更、画面を見ながら較正) |
+| 3 較正 | 5種のオフセット値 (`EJ OFFSET*`で変更、画面を見ながら較正) |
 | 4 WiFi | 接続状態 / 自動送信間隔 / SSID / IP / キュー数 |
 | 5 バージョン | バージョン / センサー認識状況 |
 
-右上のWiFiアイコン: 接続済み=波型、未接続=×型。フォントは5種 (`EJ "OLEDFONT",0〜4`、8x13標準)。
+右上のWiFiアイコン: 接続済み=波型、未接続=×型。フォントは5種 (`EJ OLEDFONT 0〜4`、8x13標準)。
 
 ## 9. ThingsBoard連携ガイド
 
 1. ThingsBoardでデバイスを作成し、**アクセストークン**をコピー
 2. Milkjam側の設定:
 ```
-EJ "SETTOKEN","<アクセストークン>"
-EJ "SENDTB"          → TB Code:200
+EJ SETTOKEN <アクセストークン>
+EJ SENDTB          → TB Code:200
 ```
 3. 送信先: `http://15sat.jp:8080/api/v1/<トークン>/telemetry` (ichigojam_iotpad_no15e準拠)
 4. ペイロード形式 (ThingsBoard時系列API。`ts`はNTP/RTCの正確なUNIXミリ秒):
@@ -363,14 +361,14 @@ EJ "SENDTB"          → TB Code:200
 {"ts":1791800000000,"values":{"temperature":23.5,"exttemp1":22.1,"exttemp2":-3.2,
  "humidity":45.2,"pressure":1013.25,"lux":120,"lux2":45.3,"uv_cps":123,"distance":45.6}}
 ```
-5. 自動送信: `EJ "SENDTB",60` (60秒ごと、flash保存で再起動後も継続)
+5. 自動送信: `EJ SENDTB 60` (60秒ごと、flash保存で再起動後も継続)
 6. **オフラインキュー**: WiFi未接続時の送信は自動でキューに入り、接続後の送信時に`ts`付きでまとめて送信 (最大8件)
 
 ## 10. BASICプログラムサンプル
 
 ### センサーロガー (1分ごとThingsBoard送信)
 ```
-10 EJ "SENDTB",60
+10 EJ SENDTB 60
 20 PAD.IN [100]
 30 ? "T:";[100]/10;"C H:";[101]/10;"%"
 40 WAIT 300
@@ -388,14 +386,14 @@ EJ "SENDTB"          → TB Code:200
 ### 温度がしきい値を超えたら通知
 ```
 10 EJ GETTEMP,A
-20 IF A>300 ? "HOT!":EJ "SENDTB"
+20 IF A>300 ? "HOT!":EJ SENDTB
 30 WAIT 60
 40 GOTO 10
 ```
 
 ## 11. WS2812 LED / NEO.* / PCA9685 / DISTANCE
 
-### WS2812B LED (WS.LED / WS.MODE / WS.PUT / WS.MATRIX / WS.XY / WS.SETUP)
+### WS2812B LED (WS.LED / WS.MODE / WS.PUT / WS.MATRIX / WS.XY / WS.SETUP / WS.BRIGHTNESS)
 ```
 10 WS.LED 9,4          ' OUT9 (IN2共有) に4個接続の例
 20 LET [0],40,0,0      ' 緑40 赤0 青0
@@ -403,6 +401,7 @@ EJ "SENDTB"          → TB Code:200
 ```
 8x8 マトリクスは `WS.MATRIX 8,8` + `WS.XY x,y,R,G,B` + `WS.LED 9,64`。
 色データの格納形式は `WS.MODE` で切替 (0=配列GRB/1=RGB332/2=RGB332x2/3=専用バッファ8KB)。
+`WS.BRIGHTNESS n` (別名 `NEO.BRIGHTNESS`) で外部WS2812の全体輝度を0-255で設定できます (255=等倍、CLVで復帰)。
 詳細は `docs/Milkjam-BASIC-reference/WS.*.txt` と `docs/NEO_JA.md`。
 
 ### NeoPixel ストリップ (NEO.*)
@@ -412,7 +411,7 @@ EJ "SENDTB"          → TB Code:200
 30 NEO.STRIP 1,7,0,40,0
 ```
 回転/シフトは `NEO.ROTATELEFT/RIGHT`、`NEO.SHIFTLEFT/RIGHT`。
-NEOSCROLL.* で 8x8 ドットマトリクスのテキストスクロールが可能。
+NEOSCROLL.* で 8x8 ドットマトリクスのテキストスクロールが可能。`NEOSCROLL.TEXT.FONT 6` (IchigoJam 8x8フォント) と `NEOSCROLL.CHR x,y,code{,color}` (文字コード指定) に対応。
 詳細は `docs/NEO_JA.md`。
 
 ### PCA9685 (サーボ/PWM)
@@ -434,9 +433,9 @@ ECHO は 5V 出力のため分圧抵抗 (1kΩ/2kΩ) で 3.3V に下げて下さ�
 
 | 症状 | 対処 |
 |---|---|
-| 起動しない / 画面が出ない | UF2を書き直す。NTSC受信機の入力切替確認。HDMIはTVが480pに対応しているか確認。`SWITCH`でモード切替 (UART: `PW: cyw43 init OK`より前に出ない=起動失敗) |
+| 起動しない / 画面が出ない | UF2を書き直す。NTSC受信機の入力切替確認。HDMIはTVが480pに対応しているか確認。`SWITCH`でモード切替。ハードフォルト時のみUARTへレジスタダンプを出力 |
 | HDMIに何も表示されない | `SWITCH 0`を確認。TV側が640x480 (VGA) を認識しないことがあるため本機は720x480p60 (TV互換480p) 出力。DVI sockの配線 (GP12-19) を確認 |
-| TFTに何も表示されない | `LCDON`を実行してから`SWITCH 2` (LCD無効中はブロックされる)。配線 (SCK=GP14/MOSI=GP15/CS=GP13/DC=GP16/RESET=GP12) と3.3V電源を確認。白画面のままの場合は`src/tft.h`の`TFT_SPI_BAUD`を15.75MHzに落とす |
+| TFTに何も表示されない | `LCDON`を実行 (LCD無効中は`SWITCH 2`がブロックされる)。配線 (SCK=GP14/MOSI=GP15/CS=GP13/DC=GP16/RESET=GP12) と3.3V電源を確認。白画面のままの場合は`src/tft.h`の`TFT_SPI_BAUD`を15.75MHzに落とす |
 | `HDMI disabled` / `LCD disabled` と表示される | HDMI/LCDピン排他が働いています。HDMIに戻すには`LCDOFF`、LCDを使うには`LCDON` |
 | `SD init error` / `SD FS error` | カード挿入と配線 (CS=GP6/MISO=GP8/CLK=GP10/MOSI=GP11/検出=GP7) を確認。**FAT32必須** (SDXC/exFATは再フォーマット)。CD端子がないモジュールはGP7をGNDへ |
 | SD保存が失敗する | `SD read/write error`の詳細表示を確認。品質の悪いカードは`SD FALLBACK`で100kHzに自動低下します。書込み後の照合に失敗するカードは使用を避ける |
@@ -444,12 +443,12 @@ ECHO は 5V 出力のため分圧抵抗 (1kΩ/2kΩ) で 3.3V に下げて下さ�
 | `Sync Failed` | NTPサーバへ到達できず。`APC`で再接続後`SYNCTIME`再実行。DNSはWiFiルータ側設定も確認 |
 | 時刻が9時間ずれる | RTCは**UTC保存・JST表示**仕様。RTCが古い場合は`SYNCTIME`で更新、または`SETTIME`で手動設定 |
 | `TB Code`が200以外 | トークン再確認 (`GETTOKEN`)。ThingsBoard側デバイスの有効確認。`401`=トークン不正 |
-| OLEDに何も表示されない | 接続 (SDA=GP4/SCL=GP5)、アドレス0x3C。UARTの`PW: OLED FAIL`=認識失敗 |
+| OLEDに何も表示されない | 接続 (SDA=GP4/SCL=GP5) とアドレス0x3Cを確認。EJ OLEDONで直接描画を確認 |
 | LEDが高速点滅 (約8Hz) | ハードフォルト。UART (`HF core=... pc=... cfsr=...`) のダンプを記録すると原因特定できる |
-| `EJ xxx`が`Unknown:xxx` | コマンド名確認 (`EJ "HELP"`)。引用符なし入力時はカンマ区切りに注意 |
+| `EJ xxx`が`Unknown:xxx` | コマンド名確認 (`EJ HELP`)。引用符なし入力時はカンマ区切りに注意 |
 | キーボードが効かない | Type-Cポート直結のUSBキーボードを使用 (PC経由のUSBハブは不可の場合あり) |
 | ブラウザに画面が出ない / 接続が止まる | `SWITCH 3`を確認 (ステータスの`up=`がリセットされたらデバイス再起動)。AP (Milkjam-xxxx) への接続と`http://192.168.4.1`を確認。`[再接続]`/`[再読み込み]`ボタンを試す。PC側はWiFi省電力を無効化 (`iw dev wlan0 set power_save off`) |
-| DS18B20の値が出ない | `EJ "DS18B20",1` (GP27をOneWireに切替、初期化後に有効)。4.7kΩプルアップを確認 |
+| DS18B20の値が出ない | `EJ DS18B20 1` (GP27をOneWireに切替、初期化後に有効)。4.7kΩプルアップを確認 |
 
 ---
 

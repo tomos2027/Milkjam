@@ -152,6 +152,9 @@ static uint8_t ws_matrix_buf[WS_BUFFER_BYTES]; // mode3専用バッファ (GRB 3
 static int ws_setup_leds = 0;   // WS.LEDのnの上限 (0=上限なし・既定、WS.SETUPで設定)
 static int ws_setup_invert = 0; // WS2812出力信号の反転 (1=完全反転・アイドルもHi。WS.LED 0以外に適用)
 
+//WS.BRIGHTNESS / NEO.BRIGHTNESS (0-255、255=等倍)。全外部WS2812出力へ送信時に適用
+static int ws_out_bright = 255;
+
 //WS.MATRIX/WS.XY用のマトリクス設定 (論理座標→ピクセル番号の変換に使用)
 //flags: bit0=ジグザグ配線 (行ごとに折り返し)、bit1=左右反転(flipX)、bit2=上下反転(flipY)
 #define WS_MATRIX_FLAG_ZIGZAG 1
@@ -167,6 +170,7 @@ static void ws_data_reset() {
 	ws_data_offset = 0;
 	ws_setup_leds = 0;
 	ws_setup_invert = 0;
+	ws_out_bright = 255;
 	ws_matrix_w = 8;
 	ws_matrix_h = 8;
 	ws_matrix_flags = WS_MATRIX_FLAG_ZIGZAG;
@@ -288,6 +292,8 @@ char* pc;		// program counter
 //char* pcnext;   // next line // alignナシ版
 char* pcbreak;	// break point
 char* lasttoken; // 取得したトークンの先頭 for token_back
+static uint8 stop_request; // STOPコマンドによる中断要求 (次の文の実行前にBreak)
+static bool cont_after_stop = false; // STOP中断時はCONTでSTOPの次の文から再開
 
 #define TOKEN_CACHE // 212byte使う、40%高速化する
 
@@ -413,6 +419,7 @@ S_INLINE void command_goto();
 S_INLINE void command_gosub();
 S_INLINE void command_return();
 S_INLINE void command_cont();
+S_INLINE void command_stop();
 static void command_print(); // 元はS_INLINEではなかった
 S_INLINE void command_input();
 S_INLINE void command_new();
@@ -478,6 +485,7 @@ S_INLINE void command_ws_put(); // WS.PUT idx,R,G,B (専用バッファへ1px書
 S_INLINE void command_ws_matrix(); // WS.MATRIX w,h{,flags} (マトリクス寸法・配線設定)
 S_INLINE void command_ws_xy(); // WS.XY x,y,R,G,B (座標で1px書込み)
 S_INLINE void command_ws_setup(); // WS.SETUP n{,offset}{,invert} (WS.LEDのLED数上限・オフセット・信号反転)
+S_INLINE void command_ws_brightness(); // WS.BRIGHTNESS / NEO.BRIGHTNESS n (送信時の全体輝度 0-255)
 S_INLINE int func_rgb(); // RGB(r,g,b) 関数 (RGB332値を返す)
 S_INLINE int func_distance(); // DISTANCE(trig_out,echo_in) 関数 (HC-SR04超音波距離cm、応答なし=-1)
 S_INLINE void command_neo_setup(); // NEO.SETUP port{,nb_led}
@@ -498,6 +506,7 @@ S_INLINE void command_ns_delete(); // NEOSCROLL.DELETE
 S_INLINE void command_ns_fill(); // NEOSCROLL.FILL COLOR{,x,y,w,h}
 S_INLINE void command_ns_textpos(); // NEOSCROLL.TEXT.POS x,y
 S_INLINE void command_ns_textfont(); // NEOSCROLL.TEXT.FONT n
+S_INLINE void command_ns_chr(); // NEOSCROLL.CHR x,y,code{,color} (IchigoJam 8x8フォント)
 S_INLINE void command_ns_textbright(); // NEOSCROLL.TEXT.BRIGHTNESS b
 S_INLINE void command_ns_bright(); // NEOSCROLL.BRIGHTNESS b
 S_INLINE void command_ns_print(); // NEOSCROLL.PRINT "text"{,"colors"}
@@ -521,7 +530,7 @@ S_INLINE void command_color(); // COLOR/COL f[,b[,c]] (NTSCカラー)
 S_INLINE void command_pal();   // PAL n,v / PAL RESET
 S_INLINE void command_attr();  // ATTR x,y,a
 S_INLINE void command_env_in(); // AHT20+BMP280環境センサー ENV.IN [n] (4K版、GivetakeJam_P準拠)
-S_INLINE void command_ej(); // IOTPADコマンド EJ "CMD"[,"ARG"] (Pico W)
+S_INLINE void command_ej(); // IOTPADコマンド EJ CMD [ARG] (no15d標準、旧形式も互換)
 S_INLINE int func_ej(); // IOTPADコマンド関数 EJ("CMD") (Pico W)
 S_INLINE void command_pad_in(); // IOTPADセンサー一括読み取り PAD.IN [n] (Pico W)
 
@@ -658,6 +667,7 @@ int basic_execute(char* commandline) {
 			case TOKEN_REM_1:
 			case TOKEN_REM_2:		command_rem();							break;
 			case TOKEN_CONT:		command_cont();							break;
+			case TOKEN_STOP:		command_stop();							break;
 			//52
 			//53
 //			case TOKEN_OK:			command_ok();							return 2; // 1.2b62まで
@@ -741,6 +751,8 @@ int basic_execute(char* commandline) {
 			case TOKEN_WS_MATRIX:	command_ws_matrix();						break; // WS.MATRIX w,h{,flags} (マトリクス寸法・配線設定)
 			case TOKEN_WS_XY:	command_ws_xy();							break; // WS.XY x,y,R,G,B (座標で1px書込み)
 			case TOKEN_WS_SETUP: command_ws_setup();						break; // WS.SETUP n{,offset}{,invert} (WS2812送信設定)
+			case TOKEN_WS_BRIGHTNESS:
+			case TOKEN_NEO_BRIGHTNESS: command_ws_brightness();				break; // WS.BRIGHTNESS / NEO.BRIGHTNESS n
 			case TOKEN_NEO_SETUP: command_neo_setup();						break; // NEO.SETUP port{,nb_led} (Annex互換WS2812)
 			case TOKEN_NEO_STRIP: command_neo_strip();						break; // NEO.STRIP s,e,R,G,B{,disable} / s,e,COLOR{,disable}
 			case TOKEN_NEO_PIXEL: command_neo_pixel();						break; // NEO.PIXEL pos,R,G,B{,disable} / pos,COLOR{,disable}
@@ -754,6 +766,7 @@ int basic_execute(char* commandline) {
 			case TOKEN_NS_FILL: command_ns_fill();							break; // NEOSCROLL.FILL COLOR{,x,y,w,h}
 			case TOKEN_NS_TEXTPOS: command_ns_textpos();					break; // NEOSCROLL.TEXT.POS x,y
 			case TOKEN_NS_TEXTFONT: command_ns_textfont();					break; // NEOSCROLL.TEXT.FONT n
+			case TOKEN_NS_CHR: command_ns_chr();							break; // NEOSCROLL.CHR x,y,code{,color}
 			case TOKEN_NS_TEXTBRIGHT: command_ns_textbright();				break; // NEOSCROLL.TEXT.BRIGHTNESS b
 			case TOKEN_NS_BRIGHT: command_ns_bright();						break; // NEOSCROLL.BRIGHTNESS b
 			case TOKEN_NS_PRINT: command_ns_print();						break; // NEOSCROLL.PRINT "text"{,"colors"}
@@ -792,7 +805,8 @@ int basic_execute(char* commandline) {
 //		xprintf("_g.err %d\n", _g.err);
 		if (_g.err)
 			return BASIC_RESULT_STOP_OR_ERR;
-		if (stopExecute()) {
+		if (stopExecute() || (stop_request && pc >= list && pc < list + SIZE_RAM_LIST)) {
+			stop_request = 0;
 			command_error(ERR_BREAK);
 //			IJB_out(outbuf = 0);
 //			IJB_led(0);
@@ -2145,8 +2159,25 @@ S_INLINE void command_return() {
 	pc = gosubstack[--_g.ngosubstack];
 #endif
 }
+//STOP — 実行中のプログラムを中断する (次の文の実行前にBreak表示、CONTで再開)
+S_INLINE void command_stop() {
+	token_end();
+	IJB_ERR_CHK();
+	stop_request = 1;
+	if (pc >= list && pc < list + SIZE_RAM_LIST) {
+		cont_after_stop = true;
+	}
+}
+
 S_INLINE void command_cont() {
 	token_end();
+	if (cont_after_stop) {
+		cont_after_stop = false;
+		if (pcbreak >= list && pcbreak < list + SIZE_RAM_LIST) {
+			pc = pcbreak;
+			return;
+		}
+	}
 	if (pc < list || pc >= list + 1026) {
 		pc = pcbreak;
 	}
@@ -2466,6 +2497,7 @@ S_INLINE void command_new() {
 	memclear4((uint8*)list, IJB_SIZEOF_LIST);
 	_g.listsize = 0;
 	pc = pcbreak = NULL;
+	cont_after_stop = false;
 }
 
 #ifdef IJB_DONT_LOOP
@@ -2793,6 +2825,8 @@ S_INLINE void command_run() {
 
 	_g.ngosubstack = 0;
 	_g.nforstack = 0;
+	stop_request = 0;
+	cont_after_stop = false;
 //	IJB_clt();
 	key_clearKey(); // 1.4b09 ?
 	if (_g.listsize) {
@@ -2804,6 +2838,7 @@ S_INLINE void command_run() {
 S_INLINE void command_end() {
 	token_end();
 	pc = pcbreak = NULL;
+	cont_after_stop = false;
 }
 void command_load(int command) {
 	int n = IJB_file();
@@ -3643,7 +3678,8 @@ S_INLINE void command_attr() {
 }
 
 // NEC赤外線送信: IR.OUT port,data[,repeat] / IR.OUT port,[n][,repeat]
-// data=16bit値 (上位8bit=アドレス、下位8bit=コマンド)。[n]はIR.INの受信結果配列 (6値) を再送
+// data=16bit値 (上位8bit=アドレス、下位8bit=コマンド)。
+// [n]〜[n+3]はIR.INの受信4バイト (標準/拡張はb0^b1で自動判定、[n+6]のモードは不要)
 S_INLINE void command_ir_out() {
 	int port = token_expression();
 	IJB_ERR_CHK();
@@ -4187,14 +4223,14 @@ static int ir_measure_pulse_us(int gpio, int level, uint32_t timeout_us) {
     return (int)(time_us_32() - st);
 }
 
-//NECフレームデコード (リーダーLOW検出後、割り込み禁止中に呼ばれる)
+//NECフレームデコード (リーダーLOW検出後、映像DMA以外の割込みをマスクして呼ぶ)
 //エラーコード: 0=成功 3=リーダーHIGH不一致 4=ビットLOW不一致 5=ビットHIGH不一致 6=コマンド逆数チェック不一致
 static int ir_decode_nec_after_leader_low(int gpio, uint8_t* b0, uint8_t* b1, uint8_t* b2, uint8_t* b3, uint8_t* rpt, uint8_t* mode) {
     int t_low, t_high;
     uint32_t data = 0;
 
     *rpt = 0;
-    *mode = 0;
+    //*modeは初期化しない (NEC拡張のリピートフレームで既存モードを保持する)
 
     //リーダーLOW (~9ms) 検出後にここへ来る。リーダーHIGHを読む:
     //  通常フレーム -> 約4.5ms、リピートフレーム -> 約2.25ms
@@ -4256,7 +4292,7 @@ static int ir_decode_nec_after_leader_low(int gpio, uint8_t* b0, uint8_t* b1, ui
     return 0;
 }
 
-//IR.IN port,[n] NEC赤外線受信コマンド
+//IR.IN port,[n] / IR.IN port,n NEC赤外線受信コマンド
 //エラーコード: 0=成功 1=ポート不正 2=リーダーLOW不一致/タイムアウト 3-6=デコードエラー
 S_INLINE void command_ir_in() {
     int port = token_expression();
@@ -4268,15 +4304,17 @@ S_INLINE void command_ir_in() {
         return;
     }
 
-    //第2引数は配列変数 [n]
-    Token_get(t);
-    if (t.code != TOKEN_ARRAY) {
-        command_error(ERR_SYNTAX_ERROR);
-        return;
+    //第2引数: 配列変数 [n] と配列番号 n の両方を受け付ける
+    Token t2; Token_get(t2);
+    int base;
+    if (t2.code == TOKEN_ARRAY) {
+        base = token_getArrayIndex();
+        IJB_ERR_CHK();
+    } else {
+        token_back();
+        base = token_expression();
+        IJB_ERR_CHK();
     }
-
-    int base = token_getArrayIndex();
-    IJB_ERR_CHK();
 
     token_end();
     IJB_ERR_CHK();
@@ -4312,20 +4350,23 @@ S_INLINE void command_ir_in() {
     uint8_t mode = (uint8_t)(*basic_getArrayPtr(base + 6));
     int err = 0;
 
-    //フェーズ1: 通常のシステム状態でリーダーLOW (~9ms) を待つ
+    //NECフレーム測定中は映像DMA (DMA_IRQ_0/1) 以外の割込みをマスクする。
+    //60Hz表示・USB処理がビット幅測定を膨らませるのを防ぐ。映像DMAは継続する。
+    uint32_t nvic_state = NVIC_EN_GET();
+    NVIC_EN_CLR(nvic_state & ~((1u << DMA_IRQ_0) | (1u << DMA_IRQ_1)));
+
+    //フェーズ1: リーダーLOW (~9ms) を待つ
     {
         int t_low = ir_measure_pulse_us(gpio, 0, 15000);
-        if (t_low < 8000 || t_low > 10000) {
+        if (t_low < 8000 || t_low > 12000) {
             err = 2;
         } else {
-            //フェーズ2: リーダーLOW検出後、タイミングクリティカルな区間は割り込みを止めてデコードする
-            int save = save_and_disable_interrupts();
-
+            //フェーズ2: リーダーLOW検出後、NECフレームをデコードする
             err = ir_decode_nec_after_leader_low(gpio, &b0, &b1, &b2, &b3, &rpt, &mode);
-
-            restore_interrupts(save);
         }
     }
+
+    NVIC_EN_SET(nvic_state);//割込み構成を復元
 
     //結果をBASIC配列へ格納
     *basic_getArrayPtr(base + 0) = b0;
@@ -4768,6 +4809,19 @@ S_INLINE void command_ws_setup() {
 	ws_setup_leds = n;
 	ws_data_offset = offset;
 	ws_setup_invert = invert;
+}
+
+//WS.BRIGHTNESS / NEO.BRIGHTNESS n — 外部WS2812送信時の全体輝度 (0-255、255=等倍)
+S_INLINE void command_ws_brightness() {
+	int n = token_expression();
+	IJB_ERR_CHK();
+	token_end();
+	IJB_ERR_CHK();
+	if (n < 0 || n > 255) {
+		command_error(ERR_ILLEGAL_ARGUMENT);
+		return;
+	}
+	ws_out_bright = n;
 }
 
 S_INLINE void command_ws_put() {

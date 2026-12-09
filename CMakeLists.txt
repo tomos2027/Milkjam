@@ -167,3 +167,16 @@ pico_enable_stdio_uart(milkjam 1)
 
 # create map/bin/hex file etc.
 pico_add_extra_outputs(milkjam)
+
+# 診断用: NTSCとUSBだけを残し、WiFi/起動LED/センサー/OLEDを無効化する
+option(MILKJAM_MINIMAL_NTSC "Disable WiFi, heartbeat, sensors, and OLED for NTSC diagnosis" OFF)
+if(MILKJAM_MINIMAL_NTSC)
+    target_compile_definitions(milkjam PRIVATE MILKJAM_MINIMAL_NTSC=1)
+endif()
+option(MILKJAM_BOOT_TRACE "Trace startup stages and long USB task calls" OFF)
+if(MILKJAM_BOOT_TRACE)
+    target_compile_definitions(milkjam PRIVATE MILKJAM_BOOT_TRACE=1)
+endif()
+if(DEFINED NTSCV_BOOT_TESTPATTERN)
+    target_compile_definitions(milkjam PRIVATE NTSCV_BOOT_TESTPATTERN=${NTSCV_BOOT_TESTPATTERN})
+endif()

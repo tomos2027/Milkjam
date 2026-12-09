@@ -3,11 +3,13 @@
 #include "all_includes.h"
 #include "hardware/timer.h"
 #include "hardware/uart.h"
+#include "hardware/structs/watchdog.h"
+#include "hardware/structs/systick.h"
 
 #define SOUND_PIN 20
 
-//一時デバッグ: HSTX起動経路の追跡をUART (GP0、115200) へ出力する (問題解決後に削除)
-#define MILKJAM_HSTX_DBG 1
+//UARTへのHSTX/PSGデバッグ出力は使用しない
+#define MILKJAM_HSTX_DBG 0
 #if MILKJAM_HSTX_DBG
 static void dbg_putc(char c) { uart_putc_raw(uart0, c); }
 static void dbg_str(const char* s) { while (*s) dbg_putc(*s++); }
@@ -76,26 +78,112 @@ static alarm_pool_t *psg_pool = NULL;//core1専用のアラームプール (デ�
 static repeating_timer_t psg_emu_timer;
 static bool psg_emu_timer_started = false;//core1再起動時の二重登録防止
 
-//音声アラームの実動作カウンタ (HDMI/NTSCの切り分け用)
-static volatile uint32_t psg_alarm_count_core1 = 0;
-static volatile int8_t psg_last_mixed = 0;
-static volatile int psg_last_level = 0;
-static uint32_t psg_diag_last_ms = 0;
-static int psg_last_tone_freq = 0;
-static uint32_t psg_last_tone_wrap = 0;
-static float psg_last_tone_clkdiv = 1.0f;
+// ===== NTSC中のフラッシュ書込み (core1委譲) =====
+//core0はDMA_IRQ_1だけを有効にしてRAM内で完了を待ち、NTSC合成を継続する。
+//core1側はPSG等の割込みを止め、消去・書込をRAMから実行する。
+static volatile uint32_t flash_core1_offset = 0;
+static volatile const uint8_t* flash_core1_data = NULL;
+static volatile uint8_t flash_core1_request = 0;
+static volatile uint8_t flash_core1_done = 0;
+static volatile uint8_t flash_core1_abort = 0;
 
-//MML開始時点のノート値 (NTSC/HDMIで同じMMLの音程を比較するため)
-static const char *psg_log_mml[3];
-static uint32_t psg_log_play_id = 0;
-static uint8_t psg_log_note_seen[3];
-static int psg_log_note_tone[3];
-static int psg_log_note_freq[3];
-static uint16_t psg_log_note_period[3];
+static void __attribute__((noinline)) __not_in_flash_func(core1_watchdog_feed)(void) {
+    watchdog_hw->load = WATCHDOG_TIMEOUT_MS * 2000;
+}
 
-void psg_diag_play_start(const char* m0, const char* m1, const char* m2);
-void psg_diag_note(int ch, int tone, uint16_t period);
-void psg_diag_beep(int tone, int len);
+static void __attribute__((noinline)) __not_in_flash_func(core1_flash_wait_ready)(void) {
+    uint8_t tx[2] = { 0x05, 0x00 };
+    uint8_t rx[2];
+    uint32_t guard = 0;
+    do {
+        core1_watchdog_feed();
+        flash_do_cmd(tx, rx, 2);
+        if (++guard > 1000000u) {
+            flash_core1_abort = 1;
+            break;
+        }
+    } while (rx[1] & 0x01);
+}
+
+static void __attribute__((noinline)) __not_in_flash_func(core1_flash_program_sector)(uint32_t offset, const uint8_t* data) {
+    uint8_t we[1] = { 0x06 };
+    uint8_t dummy[1];
+    uint8_t tx[4 + 256];
+    uint8_t rx[4 + 256];
+    for (int page = 0; page < FLASH_SECTOR_SIZE / 256; page++) {
+        if (flash_core1_abort) break;
+        uint32_t addr = offset + (uint32_t)page * 256;
+        tx[0] = 0x02;
+        tx[1] = (uint8_t)(addr >> 16);
+        tx[2] = (uint8_t)(addr >> 8);
+        tx[3] = (uint8_t)addr;
+        for (int i = 0; i < 256; i++) tx[4 + i] = data[page * 256 + i];
+        flash_do_cmd(we, dummy, 1);
+        flash_do_cmd(tx, rx, sizeof(tx));
+        core1_flash_wait_ready();
+    }
+}
+
+//core1の待機ループから呼ぶ。要求がないときは即復帰する。
+static void __attribute__((noinline)) __not_in_flash_func(core1_flash_poll)(void) {
+    if (!flash_core1_request) return;
+    flash_core1_request = 0;
+    __dmb();
+    uint32_t save = save_and_disable_interrupts();
+    flash_range_erase(flash_core1_offset, FLASH_SECTOR_SIZE);
+    core1_flash_program_sector(flash_core1_offset, (const uint8_t*)flash_core1_data);
+    restore_interrupts(save);
+    flash_core1_done = 1;
+    __dmb();
+}
+
+//core0をRAMで待機させるため、呼出しから復帰までXIPを参照しない。
+//Milkjamでは消去中のNTSC割込み継続を断念し、core0は全割込みを停止して待機する。
+//完了後に呼出し側がDMAを再構成するため、保存中の短い映像停止で永久停止を防ぐ。
+static int __attribute__((noinline)) __not_in_flash_func(flash_core1_op_and_wait)(uint32_t offset, const uint8_t* data) {
+    uint32_t interrupt_state = save_and_disable_interrupts();
+    flash_core1_offset = offset;
+    flash_core1_data = data;
+    flash_core1_done = 0;
+    flash_core1_abort = 0;
+    __dmb();
+
+#if PICO_RP2350
+    uint32_t nvic_state[(NUM_IRQS + 31) / 32];
+    for (uint i = 0; i < (NUM_IRQS + 31) / 32; i++) {
+        nvic_state[i] = nvic_hw->iser[i];
+        nvic_hw->icer[i] = 0xFFFFFFFFu;
+    }
+#else
+    uint32_t nvic_state = nvic_hw->iser;
+    nvic_hw->icer = 0xFFFFFFFFu;
+#endif
+    uint32_t systick_ctrl = systick_hw->csr;
+    systick_hw->csr = systick_ctrl & ~1u;
+    hw_clear_bits(&watchdog_hw->ctrl, WATCHDOG_CTRL_ENABLE_BITS);
+
+    //割込み構成を整えてから要求するため、core0がXIPへ戻ることはない。
+    flash_core1_request = 1;
+    __dmb();
+    __sev();
+    while (!flash_core1_done) {
+        tight_loop_contents();
+    }
+    __dmb();
+
+    systick_hw->csr = systick_ctrl;
+#if PICO_RP2350
+    for (uint i = 0; i < (NUM_IRQS + 31) / 32; i++) {
+        nvic_hw->iser[i] = nvic_state[i];
+    }
+#else
+    nvic_hw->iser = nvic_state;
+#endif
+    watchdog_hw->load = WATCHDOG_TIMEOUT_MS * 2000;
+    hw_set_bits(&watchdog_hw->ctrl, WATCHDOG_CTRL_ENABLE_BITS);
+    restore_interrupts(interrupt_state);
+    return flash_core1_abort ? 1 : 0;
+}
 
 //PSGの1ステップ分の合成とPWM出力
 static inline void psg_output_mixed() {
@@ -111,15 +199,12 @@ static inline void psg_output_mixed() {
         level = 0;
     if (level > SOUND_PWM_WRAP)
         level = SOUND_PWM_WRAP;
-    psg_last_mixed = mixed;
-    psg_last_level = level;
     pwm_set_gpio_level(SOUND_PIN, level);
 }
 
 //core1専用プールの18µs音声タイマー (DVI/NTSC共通)。
 //HSTX (0x40) がPSGより先に処理されるため、表示を犠牲にせず音声を動かせる
 static bool __not_in_flash_func(psg_emu_timer_callback)(repeating_timer_t* rt) {
-    psg_alarm_count_core1++;
     if (!psg_audio_gate || !sound_multi_mode) return true;
     psg_output_mixed();
     return true;
@@ -127,11 +212,9 @@ static bool __not_in_flash_func(psg_emu_timer_callback)(repeating_timer_t* rt) {
 
 // core1のエントリから呼ぶ: core1専用のアラームプールと常駐18µsタイマーを設定する
 void psg_audio_core1_setup() {
-    dbg_str("[C1] audio setup (pool)\r\n");
     if (!psg_pool) {
         psg_pool = alarm_pool_create_with_unused_hardware_alarm(1);
         if (!psg_pool) {
-            dbg_str("[C1] alarm pool create FAIL\r\n");
             return;
         }
         //PSGはHSTX (0x40) より下位にして表示を優先する
@@ -142,58 +225,6 @@ void psg_audio_core1_setup() {
             psg_emu_timer_callback, NULL, &psg_emu_timer);
         psg_emu_timer_started = true;
     }
-}
-
-//PLAY開始時にMML文字列を記録する (最初のノート値はpsg_diag_noteで記録)
-void psg_diag_play_start(const char* m0, const char* m1, const char* m2) {
-    psg_log_play_id++;
-    psg_log_mml[0] = m0;
-    psg_log_mml[1] = m1;
-    psg_log_mml[2] = m2;
-    psg_log_note_seen[0] = psg_log_note_seen[1] = psg_log_note_seen[2] = 0;
-    char dbg[160];
-    snprintf(dbg, sizeof dbg, "PLAY#%lu m0=%s m1=%s m2=%s\n",
-             (unsigned long)psg_log_play_id,
-             m0 ? m0 : "-", m1 ? m1 : "-", m2 ? m2 : "-");
-    dbg_str(dbg);
-}
-
-//最初に解析された各chのノート値を記録する
-void psg_diag_note(int ch, int tone, uint16_t period) {
-    if (ch < 0 || ch > 2 || psg_log_note_seen[ch]) return;
-    psg_log_note_seen[ch] = 1;
-    psg_log_note_tone[ch] = tone;
-    psg_log_note_freq[ch] = tone ? 60 * 261 / 2 / tone : 0;
-    psg_log_note_period[ch] = period;
-}
-
-void psg_diag_beep(int tone, int len) {
-    int freq = 60 * 261 / 2 / tone;
-    int wrap = (int)(sound_tone_counter_hz() / (uint32_t)freq) - 1;
-    char dbg[96];
-    snprintf(dbg, sizeof dbg, "BEEP tone=%d len=%d f=%d wrap=%d\n",
-             tone, len, freq, wrap);
-    dbg_str(dbg);
-}
-
-//音声の実動作を1秒ごとにUARTへ出力 (OLEDには出さない)。mainループから呼ぶ
-void psg_diag_tick() {
-    if (!sound_multi_mode && !psg_last_tone_freq) return;
-    uint32_t now = to_ms_since_boot(get_absolute_time());
-    if (now - psg_diag_last_ms < 1000) return;
-    psg_diag_last_ms = now;
-    char dbg[256];
-    snprintf(dbg, sizeof dbg, "PSG m=%d gate=%d a1=%lu period=%u/%u/%u mixed=%d level=%d f=%d wrap=%lu div=%.2f play#%lu n0=%d/%d/%u n1=%d/%d/%u n2=%d/%d/%u\n",
-             (int)video_output_mode, (int)psg_audio_gate,
-             (unsigned long)psg_alarm_count_core1,
-             (unsigned)psg_ch_period[0], (unsigned)psg_ch_period[1], (unsigned)psg_ch_period[2],
-             (int)psg_last_mixed, (int)psg_last_level,
-             psg_last_tone_freq, (unsigned long)psg_last_tone_wrap, psg_last_tone_clkdiv,
-             (unsigned long)psg_log_play_id,
-             psg_log_note_tone[0], psg_log_note_freq[0], (unsigned)psg_log_note_period[0],
-             psg_log_note_tone[1], psg_log_note_freq[1], (unsigned)psg_log_note_period[1],
-             psg_log_note_tone[2], psg_log_note_freq[2], (unsigned)psg_log_note_period[2]);
-    dbg_str(dbg);
 }
 
 //SLEEP復帰後に呼ぶ: 音声タイマーを現在時刻から張り直す
@@ -288,9 +319,6 @@ void set_tone() {
         if (_g.psgtone) {
             int freq = 60 * 261 / 2 / _g.psgtone;
             int wrap = (int)(sound_tone_counter_hz() / (uint32_t)freq) - 1;
-            psg_last_tone_freq = freq;
-            psg_last_tone_wrap = wrap;
-            psg_last_tone_clkdiv = sound_tone_clkdiv();
             if (wrap < 0) {
                 wrap = 0;
             } else if (wrap > 0xffff) {

@@ -4,7 +4,7 @@
 
 | 機種 | HTML | コマンド別ファイル | 内容 |
 |---|---|---|---|
-| **Milkjam Basic** | [Milkjam.html](Milkjam.html) | [Milkjam-BASIC/](Milkjam-BASIC/) | Raspberry Pi Pico 2 W (RP2350 + WiFi) 版。DVI/NTSC (525ラインインターレース・カラー)/TFT/WEB 4モード (WEB=WiFi AP+ブラウザ表示/入力)、IOTPAD (EJ/PAD.IN)、OLED、WS2812 (WS.LED/WS.MODE/NEO.*/NEOSCROLL.*/PCA9685/DISTANCE) |
+| **Milkjam Basic** | [Milkjam.html](Milkjam.html) | [Milkjam-BASIC/](Milkjam-BASIC/) | Raspberry Pi Pico 2 W (RP2350 + WiFi) 版。DVI/NTSC (525ラインインターレース・カラー)/TFT/WEB 4モード (WEB=WiFi AP+ブラウザ表示/入力)、IOTPAD (EJ/PAD.IN)、OLED、WS2812 (WS.LED/WS.MODE/WS.BRIGHTNESS/NEO.*/NEOSCROLL.*/PCA9685/DISTANCE) |
 | **NEOJAM** | [NEOJAM.html](NEOJAM.html) | [NEOJAM-BASIC/](NEOJAM-BASIC/) | Waveshare RP2040-Zero (RP2040) 版。NTSCコンポジット専用、WS.LED 0-11、PSG 3声、SDカード |
 
 どちらも IchigoJam BASIC 1.6.1 (4K版) ベースです。

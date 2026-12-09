@@ -188,8 +188,8 @@ a {
 
 <tr class="sec"><th colspan="3">Milkjam拡張 — 映像出力と色 (SWITCH 0:HDMI / 1:NTSC / 2:TFT液晶 / 3:WEB)</th></tr>
 <tr><td>SWITCH {数1{,数2}} / スイッチ</td><td>画面出力を切り替える（数1：0=DVI (HDMI) 720x480p60、1=NTSCコンポジット (GP3)、2=TFT液晶 ILI9341 (GP12-16、HDMIピンと排他)。省略で次のモードへトグル）。数2はTFTモードの回転（1で180°回転、0で戻す）。モードと回転設定はflashに保存され次回起動時も維持。NTSCモードはCPUが157.5MHz駆動のため実行速度は遅くなる。LCDON/LCDOFFで排他ブロック中のモードは切り替えられない</td><td>SWITCH 0</td></tr>
-<tr><td>LCDON / エル・シー・ディー・オン</td><td>TFT液晶を有効化してLCDモード (SWITCH 2) へ切り替える。以後 SWITCH 0 (HDMI) への切替はブロックされる（GP12-16をHDMIと共用するための排他制御。設定はflashに保存）</td><td>LCDON</td></tr>
-<tr><td>LCDOFF / エル・シー・ディー・オフ</td><td>TFT液晶を無効化する（LCDモード中はHDMI (DVI) へ切り替わる）。以後 SWITCH 2 (LCD) への切替はブロックされる。NTSC (GP3) は常に切り替え可能</td><td>LCDOFF</td></tr>
+<tr><td>LCDON / エル・シー・ディー・オン</td><td>TFT液晶を有効化してLCDモード (SWITCH 2) へ切り替える（NTSC/WEBからもTFTへ切替）。以後 SWITCH 0 (HDMI) への切替はブロックされる（GP12-16をHDMIと共用するための排他制御。排他状態と表示モードはflashに保存）</td><td>LCDON</td></tr>
+<tr><td>LCDOFF / エル・シー・ディー・オフ</td><td>TFT液晶を無効化する（LCDモード中はHDMI (DVI) へ切り替わる）。以後 SWITCH 2 (LCD) への切替はブロックされる。NTSC (GP3) は常に切り替え可能。初期状態はLCDOFFでDVI (HDMI) から起動し、排他状態と表示モードは再起動後も維持</td><td>LCDOFF</td></tr>
 <tr><td>COLOR 数1{,数2{,数3}} / カラー</td><td>文字色を設定する（数1=前景色、数2=背景色、数3=周辺色。0-15=パレット番号、16-255=RGB332値 (RGB()の戻り値) として標準パレット16色の最近傍色に変換。COLも同じ）。NTSC/WEBモード (VIDEO 9/10) で表示に反映され、HDMI/TFTでは値の保持のみ</td><td>COLOR 4,1</td></tr>
 <tr><td>COL 数1{,数2{,数3}} / カラー</td><td>COLORの省略形</td><td>COL 4,1</td></tr>
 <tr><td>PAL 数1,数2 / パレット</td><td>パレットを設定する（数1=色番号0-15、数2=RGB332値0-255）。PAL 数1,赤,緑,青 (各0-255) の指定も可。PAL RESET で既定パレットへ戻す（NTSCモード専用）</td><td>PAL 1,#FF</td></tr>
@@ -214,6 +214,8 @@ a {
 <tr><td>RGB(数1,数2,数3) / アール・ジー・ビー</td><td>R/G/B (各0-255) をRGB332値 (RRRGGGBB、0-255) へ変換して返す（上位ビット採用：255→7、128→4。WS.MODE 1/2の色データやCOLOR RGB(...) に使用。COLOR/COL引数16-255はRGB332として標準パレット16色の最近傍色に変換）</td><td>?RGB(255,0,0)</td></tr>
 
 <tr class="sec"><th colspan="3">Milkjam拡張 — NEO.* / NEOSCROLL.* (WS2812ストリップ・ドットマトリクス、docs/NEO_JA.md 参照)</th></tr>
+<tr><td>WS.BRIGHTNESS 数1 / ダブリュー・エス・ブライトネス</td><td>外部WS2812送信時の全体輝度を設定（数1=0-255、255=等倍・既定、128=約1/2、32=約1/8、0=消灯。色指定を変更せず送信直前に (値×(数1+1))>>8 を適用。既に点灯中のLEDは再送信まで変化せず、CLVで255へ戻る。CYW43単色LEDは対象外）</td><td>WS.BRIGHTNESS 32</td></tr>
+<tr><td>NEO.BRIGHTNESS 数1 / ネオ・ブライトネス</td><td>WS.BRIGHTNESS の別名 (同じ動作)。NEOSCROLL.BRIGHTNESS (キャンバス転送時の明るさ) とは別設定で、併用時は乗算合成</td><td>NEO.BRIGHTNESS 128</td></tr>
 <tr><td>NEO.SETUP 数1{,数2} / ネオ・セットアップ</td><td>NEO.*のポートとLED数を設定（数1=WS.LEDと同じポート0-11 (既定9=OUT9・IN2共有)、数2=LED数1-2730 (省略時現状維持、初期値8)。実行すると専用バッファ (WS.MODE 3)・オフセット0になる。色はRGB555パック色）</td><td>NEO.SETUP 9,16</td></tr>
 <tr><td>NEO.PIXEL 数1,数2{,数3,数4,数5}{,数6} / ネオ・ピクセル</td><td>ストリップの位置数1へ色を設定（R,G,B個別 (0-255) / RGB555パック色 (NEO.RGB()等) / 色記号文字列 (&quot;R&quot;=赤等、先頭1文字) の3形式。数6=1で書込みのみ (NEO.REFRESHで送信)、省略時即送信）</td><td>NEO.PIXEL 0,NEO.RGB(255,0,0)</td></tr>
 <tr><td>NEO.STRIP 数1,数2,数3{,数4,数5}{,数6} / ネオ・ストリップ</td><td>範囲数1〜数2 (両端含む) へ一括設定（色指定はNEO.PIXELと同じ3形式。範囲外はIllegal argument）</td><td>NEO.STRIP 0,7,&quot;R&quot;</td></tr>
@@ -221,7 +223,7 @@ a {
 <tr><td>NEO.SHIFTLEFT 数1{,数2,数3{,数4}} / ネオ・シフトレフト</td><td>範囲 [数2,数3] (省略時全体) の内容を数1個 先頭方向へシフト（空いた画素は黒。NEO.SHIFTRIGHT は終端方向。周回する回転はNEO.ROTATE*を使用）</td><td>NEO.SHIFTLEFT 1</td></tr>
 <tr><td>NEO.REFRESH / ネオ・リフレッシュ</td><td>専用バッファの内容をNEO.SETUPのポート/LED数で送信（NEO.PIXEL等のdisable=1書込みをまとめて送信）</td><td>NEO.REFRESH</td></tr>
 <tr><td>NEO.RGB(数1,数2,数3) ほか / ネオ・アールジービー</td><td>NEO.*/NEOSCROLL.*用の色関数群（NEO.RGB: 0-255→RGB555パック色 (0-32767)、NEO.GETPIXEL(pos): 現在色、NEO.DIM(C,gain): 明るさ調整 (1/256固定小数、256=等倍)、NEO.LIGHTEN/DARKEN(C,gain): 白/黒へブレンド、NEO.LINEARBLEND(C1,C2,p): 線形補間、NEO.BILINEARBLEND(UL,UR,LL,LR,x,y): 2次元補間。gain/p/x,yは0-256）</td><td>NEO.RGB(255,128,0)</td></tr>
-<tr><td>NEOSCROLL.* / ネオスクロール</td><td>WS2812B ドットマトリクス (8x8モジュール等) へのテキスト表示・スクロール（NEOSCROLL.SETUP devices,lines,port{,layout}{,w,h}{,flip}{,mw,mh}、FILL COLOR{,x,y,w,h}、TEXT.POS x,y、TEXT.FONT n (内蔵5種)、TEXT.BRIGHTNESS b、BRIGHTNESS b、PRINT &quot;text&quot;{,&quot;colors&quot;} (色記号1文字1色)、SHOW x,y、LIMITS x1{,x2}{,y1}{,y2}、SYNC、MODE m (0=右→左 1=下→上 2=左→右 3=上→下)、SCROLL/OSCILLATE (関数形式は周回/始点復帰で1を返す)、X()/Y()、DELETE。キャンバス最大8192px）</td><td>NEOSCROLL.SETUP 1,1,9,1</td></tr>
+<tr><td>NEOSCROLL.* / ネオスクロール</td><td>WS2812B ドットマトリクス (8x8モジュール等) へのテキスト表示・スクロール（NEOSCROLL.SETUP devices,lines,port{,layout}{,w,h}{,flip}{,mw,mh}、FILL COLOR{,x,y,w,h}、TEXT.POS x,y、TEXT.FONT n (内蔵5種+IchigoJam 8x8の6)、TEXT.BRIGHTNESS b、BRIGHTNESS b、PRINT &quot;text&quot;{,&quot;colors&quot;}、CHR x,y,code{,color} (文字コード0-255、省略時白)、SHOW x,y、LIMITS/SYNC/MODE/SCROLL/OSCILLATE/X()/Y()/DELETE。キャンバス最大8192px）</td><td>NEOSCROLL.CHR 0,0,#E0</td></tr>
 <tr><td>PCA9685.SETUP 数1 / PCA9685.SETFREQ 数1 / PCA9685.PWM 数1,数2</td><td>I2C接続のPCA9685 (16ch PWM/サーボドライバ) を制御（SETUP: I2Cアドレス0x40-0x7F (既定#40) で初期化、SETUP必須。SETFREQ: PWM周波数24-1526Hz (サーボは50)。PWM: チャンネル数1 (0-15) へ12bitデューティ数2 (0-4095、サーボはvalue≈パルス幅ms÷20×4096、0°=102/90°=307/180°=512)。I2CはGP4 (SDA)/GP5 (SCL)、ENV.IN・EJ・OLEDと共有。docs/PCA9685_JA.md 参照）</td><td>PCA9685.PWM 0,307</td></tr>
 <tr><td>DISTANCE(数1,数2) / ディスタンス</td><td>HC-SR04超音波距離センサで距離 (cm) を返す（数1=TRIGのOUTポート、数2=ECHOのINポート (1-11)。応答なしは-1。内部で10ms間隔3回測定の最大値。測定中は映像DMA以外の割込み停止 (誤差±1cm)。SDON中は共有ピン指定で-1。ECHOは5V出力のため分圧抵抗 (1kΩ/2kΩ) で3.3Vへ）</td><td>?DISTANCE(5,1)</td></tr>
 
@@ -230,7 +232,7 @@ a {
 <tr><td>SDOFF / エス・ディー・オフ</td><td>SDカードを解放し、I/Oピンを元の状態へ戻す</td><td>SDOFF</td></tr>
 
 <tr class="sec"><th colspan="3">Milkjam拡張 — IOTPAD (WiFi・センサー・ThingsBoard・OLED・時刻)</th></tr>
-<tr><td>EJ "コマンド"{,"引数"} / イージェイ</td><td>IOTPAD機能のコマンドを実行する（引用符は省略可。応答は画面に表示）。主なコマンド：WiFi/時刻=SETSSID・SETPWD・SETTOKEN・SETSSIDHEX・SETPWDHEX・SETTOKENHEX・APC (接続)・APD (切断)・APS (状態)・RECONNECT・SYNCTIME (NTP同期+RTC書込)・GETTIME・SETTIME・GETIP・GETSSID・GETPWD・GETTOKEN、センサー=GETTEMP・GETTEMP2・GETEXTTEMP1・GETEXTTEMP2・GETHUM・GETPRESS・GETLUX・GETLTRLUX・GETLTRUV・GETLTRUVCPS・GETDISTANCE・GETALL (GETxxx2は100倍の値)、較正=SETTEMP等・SETALL・SETCLEAR・OFFSETTEMP等・GETOFFSET・OFFSETCLEAR・CALIBEXTTEMP・DS18B20、ThingsBoard=SENDTB (即時/引数で自動送信間隔秒・0=OFF)・GETQUEUE・FLUSHQUEUE・CLEARQUEUE、OLED=OLEDON・OLEDOFF・OLEDCLEAR・OLEDCUR,x,y・OLEDPRINT・OLEDFONT,0-4・OLEDPAGE,1-5・NEXTSCR、その他=VER・GETCONF・GETRESET・HELP (未定義はUnknown:表示)</td><td>EJ "APC"</td></tr>
+<tr><td>EJ コマンド{ 引数} / イージェイ</td><td>IOTPAD機能のコマンドを実行する（no15d標準の引用符なし形式。コマンドと引数を空白で区切り、引数は行末まで大文字・小文字・空白・コロン・記号を保持。旧引用符/カンマ形式も互換）。主なコマンド：WiFi/時刻=SETSSID・SETPWD・SETTOKEN・SETSSIDHEX・SETPWDHEX・SETTOKENHEX・APC・APD・APS・RECONNECT・SYNCTIME・GETTIME・SETTIME・GETIP・GETSSID・GETPWD・GETTOKEN、センサー=GETTEMP・GETEXTTEMP1/2・GETHUM・GETPRESS・GETLUX・GETLTRLUX・GETLTRUV・GETLTRUVCPS・GETDISTANCE・GETALL、較正=SETTEMP等・SETALL・SETCLEAR・OFFSETTEMP等・GETOFFSET・OFFSETCLEAR・CALIBEXTTEMP・DS18B20、ThingsBoard=SENDTB・GETQUEUE・FLUSHQUEUE・CLEARQUEUE・QUEUESTORE、OLED=OLEDON/OFF/CLEAR/CUR/PRINT・OLEDFONT (番号/名前)・GETFONT・OLEDPAGE・NEXTSCR、その他=VER・CLS・GETCONF・GETRESET・HELP</td><td>EJ APC</td></tr>
 <tr><td>EJ(コマンド{,"引数"}) / イージェイ</td><td>EJの関数形式。数値結果を返す（式の中で使用可。数値を返さないコマンドはエラー。引用符なし ?EJ(GETTEMP2) も可）</td><td>?EJ("GETTEMP2")</td></tr>
 <tr><td>EJ コマンド,変数 / イージェイ</td><td>EJの代入形式。数値結果を画面表示せず変数/配列へ代入する（スケールはPAD.INと同一の0.1単位系。EJ GETTIME,[200] は[200]-[205]へ年/月/日/時/分/秒 (JST) を代入）</td><td>EJ GETTEMP,A</td></tr>
 <tr><td>PAD.IN [n] / パッド・イン</td><td>全センサー値とRTC時刻を配列[n]以降16個へ一括格納する（値は1秒周期の定期読取値、SET*キャッシュ・オフセット適用済み。[n]=温度0.1℃、[n+1]=湿度0.1%RH、[n+2]=気圧0.1hPa、[n+3]=外気温1 0.1℃、[n+4]=外気温2 0.1℃、[n+5]=照度lux、[n+6]=照度2 0.1lux、[n+7]=UV cps、[n+8]=距離0.1cm (無効=0)、[n+9]=状態フラグ (bit0:BME280 bit1:BH1750 bit2:LTR390 bit3:VL53L0X bit4:DS18B20 bit5:RTC、1=認識済)、[n+10]-[n+15]=年/月/日/時/分/秒 (JST、RTCなし=0)。配列番号は式可、[n+15]≦[357]）</td><td>PAD.IN [100]:?[100]/10</td></tr>
@@ -243,12 +245,12 @@ a {
 
 <h2>クイックスタート</h2>
 <div class="note">
-EJ "SETSSID","&lt;SSID&gt;" … WiFi設定 (flashに保存)<br>
-EJ "SETPWD","&lt;パスワード&gt;"<br>
-EJ "APC" … 接続 (Connected:とIPアドレス表示)<br>
-EJ "SYNCTIME" … NTP同期+RTCへ書込 (以後WiFiなしでも時刻保持)<br>
-EJ "SETTOKEN","&lt;ThingsBoardトークン&gt;"<br>
-EJ "SENDTB" … テレメトリ送信 → TB Code:200 (EJ "SENDTB",60 で60秒ごと自動送信)<br>
+EJ SETSSID &lt;SSID&gt; … WiFi設定 (flashに保存)<br>
+EJ SETPWD &lt;パスワード&gt;<br>
+EJ APC … 接続 (Connected:とIPアドレス表示)<br>
+EJ SYNCTIME … NTP同期+RTCへ書込 (以後WiFiなしでも時刻保持)<br>
+EJ SETTOKEN &lt;ThingsBoardトークン&gt;<br>
+EJ SENDTB … テレメトリ送信 → TB Code:200 (EJ SENDTB 60 で60秒ごと自動送信)<br>
 PAD.IN [100] … センサー値一括取得 ([100]=温度0.1℃、[101]=湿度0.1%RH、…)
 </div>
 
@@ -270,7 +272,7 @@ PAD.IN [100] … センサー値一括取得 ([100]=温度0.1℃、[101]=湿度0
 <tr><td>OUT5</td><td>GP22</td><td></td></tr>
 <tr><td>OUT6</td><td>GP21</td><td></td></tr>
 <tr><td>LED</td><td>GP2</td><td>基板LED (WS.LED ポート7)</td></tr>
-<tr><td>IN1</td><td>GP27</td><td>ADC1 / DS18B20 (EJ "DS18B20",1 で切替)</td></tr>
+<tr><td>IN1</td><td>GP27</td><td>ADC1 / DS18B20 (EJ DS18B20 1 で切替)</td></tr>
 <tr><td>IN2</td><td>GP26</td><td>ADC0 (WS.LED ポート9)</td></tr>
 <tr><td>IN3</td><td>GP6</td><td>SD CS (SDON中はブロック) (WS.LED ポート10)</td></tr>
 <tr><td>IN4</td><td>GP7</td><td>SDカード検出 (SDON中はブロック) (WS.LED ポート11)</td></tr>

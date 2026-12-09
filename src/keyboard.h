@@ -52,22 +52,16 @@ INLINE void IJB_kbd(uint mode) {
     memcpy(tflash, get_flash(offset), FLASH_SECTOR_SIZE);
     tflash[0] = mode;
     if (ntsc_active()) {
-        //NTSC動作中は映像を止めずに書き込む (IJB_saveと同じ方式:
-        //DMAチェーンはSRAMだけで動くため割り込み禁止中も同期信号は保たれ、画面は書込中一時フリーズするだけ)
-        int save = save_and_disable_interrupts();
-        flash_range_erase(offset, FLASH_SECTOR_SIZE);
-        flash_range_program(offset, tflash, FLASH_SECTOR_SIZE);
-        restore_interrupts(save);
-        //長い割り込み禁止で走査線カウンタが表示位置からずれたので、位相を合わせ直す
-        ntsc_release();
-        ntsc_init();
+        bool active = video_active();
+        video_off(0);
+        (void)flash_write_sector_safe(offset, tflash);
+        if (active) video_on();
     } else {
         //DVIモードは書込中に映像を維持できないため、停止/再開する (停止状態だったら再開しない)
         bool active = video_active();
         video_off(0);
         int save = save_and_disable_interrupts();
-        flash_range_erase(offset, FLASH_SECTOR_SIZE);
-        flash_range_program(offset, tflash, FLASH_SECTOR_SIZE);
+        (void)flash_write_sector_safe(offset, tflash);
         //フラッシュ書込後はDMA完了割込みが再開しないことがあるため次回開始時にDMAブロックをリセットする
         hstx_block_reset_pending = true;
         if (active) {

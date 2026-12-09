@@ -4,7 +4,7 @@ ntscv_core.c — PWM+DMA映像出力エンジン (docs/ntsc_video_spec.md §5)
 
 Copyright (c) 2026 the IchigoJam-RP2040Zero authors. MIT license.
 
-構成: 4つのDMAチャネルが2走査線分 (1816サンプル) ずつをPWMのCC比較
+構成: 4つのDMAチャネルが2走査線分 (1818サンプル) ずつをPWMのCC比較
 レジスタへ供給し、完了ごとに次のチャネルへ相互chainで即再始動する
 (4チャネルリング)。各チャネルは4スロット (=508µs) ごとに1度だけ
 ストリームするため、バッファ再構築の期限は508µsあり、WS2812送信等の
@@ -80,6 +80,7 @@ static uint dma_ch[NTSCV_DMA_CHANNELS];
 static uint pwm_slice_num;
 static uint out_pin;
 static bool engine_inited = false;
+static bool irq_handler_installed = false;
 static void (*line_hook_cb)(void);
 
 /* 次に各チャネルのバッファへ詰めるチャンクの先頭ライン番号。
@@ -206,8 +207,14 @@ void ntscv_init(uint8_t gpio)
     /* 最高優先度にする。USB等より優先しないとチャンクのバッファ更新が
        間に合わず走査位相がずれて画面が流れる */
     irq_set_priority(DMA_IRQ_1, 0);
+    if (!irq_handler_installed) {
+        irq_set_exclusive_handler(DMA_IRQ_1, ntscv_dma_irq_handler);
+        irq_handler_installed = true;
+    }
+    /* 前回エンジンの完了・保留割込みを継承しない */
+    dma_hw->ints1 = mask;
+    irq_clear(DMA_IRQ_1);
     dma_set_irq1_channel_mask_enabled(mask, true);
-    irq_set_exclusive_handler(DMA_IRQ_1, ntscv_dma_irq_handler);
     irq_set_enabled(DMA_IRQ_1, true);
     diag_log("[B3] irq arm");
 
@@ -221,21 +228,25 @@ void ntscv_init(uint8_t gpio)
 void ntscv_release(void)
 {
     if (!engine_inited) return;
-    ntscv_running = 0;
     uint32_t mask = 0;
-    for (int i = 0; i < NTSCV_DMA_CHANNELS; i++) {
-        dma_channel_abort(dma_ch[i]);
-        dma_channel_unclaim(dma_ch[i]);
-        mask |= 1u << dma_ch[i];
-    }
+    for (int i = 0; i < NTSCV_DMA_CHANNELS; i++) mask |= 1u << dma_ch[i];
+
+    ntscv_running = 0;
+    /* RP2040-E13: abortは疑似完了を発生させることがあるため、
+       DMAソースとNVICを先に無効化し、abort後に保留状態をクリアする */
     dma_set_irq1_channel_mask_enabled(mask, false);
     irq_set_enabled(DMA_IRQ_1, false);
-    irq_remove_handler(DMA_IRQ_1, ntscv_dma_irq_handler);
-    /* 割込みを無効にしてもNVIC/DMAのペンディングビットは残るため、
-       次回 ntscv_init() 実行時に誤った古い完了フラグが新しい channel と
-       番号が重なる場合に処理されないようクリアする */
-    dma_hw->ints1 = mask;
     pwm_set_enabled(pwm_slice_num, false);
+    for (int i = 0; i < NTSCV_DMA_CHANNELS; i++) {
+        dma_channel_abort(dma_ch[i]);
+    }
+    dma_hw->ints1 = mask;
+    irq_clear(DMA_IRQ_1);
+
+    for (int i = 0; i < NTSCV_DMA_CHANNELS; i++) {
+        dma_channel_unclaim(dma_ch[i]);
+    }
+    /* RAM常駐ハンドラは次回初期化のため登録したままにする */
     gpio_set_function(out_pin, GPIO_FUNC_NULL);
     engine_inited = false;
 }
@@ -279,6 +290,9 @@ void ntscv_resync(void)
     for (int i = 0; i < NTSCV_DMA_CHANNELS; i++) {
         dma_channel_abort(dma_ch[i]);
     }
+    /* abortで発生する疑似完了と保留割込みもクリアする */
+    dma_hw->ints1 = mask;
+    irq_clear(DMA_IRQ_1);
 
     /* フィールド先頭から4チャンクを再構成し、arm_nextも初期状態に戻す */
     for (int i = 0; i < NTSCV_DMA_CHANNELS; i++) {
@@ -371,7 +385,7 @@ static_assert(NTSCV_LINES_PER_FRAME % 2 == 1, "インターレースフレーム
 static_assert(NTSCV_LINES_PER_FRAME % 2 == 0, "プログレッシブフレームは偶数ライン");
 #endif
 
-/* フィールド周期 = (LINES/FIELDS) × 9988サイクル。許容範囲はプリセット毎。 */
+/* フィールド周期 = (LINES/FIELDS) × 9999サイクル。許容範囲はプリセット毎。 */
 #define NTSCV_FIELD_CYCLES ((uint32_t)NTSCV_LINES_PER_FRAME * NTSCV_SAMPLES_PER_LINE \
                             * (NTSCV_PWM_WRAP + 1u) / NTSCV_FIELDS_PER_FRAME)
 #if NTSCV_SIG_PRESET == 0

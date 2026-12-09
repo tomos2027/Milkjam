@@ -102,7 +102,8 @@ static inline void __not_in_flash_func(fill_samples)(uint16_t *dst, int n, uint1
    with_burst=true なら規格どおりブリーズウェイ8サンプル後に
    9周期のカラーバーストを置く (カラーモードとテストパターン1で使用)。
    バースト [2,1,2,3] は旧ドライバ (実機カラー実績あり) と同一。
-   908サンプル/ライン (227周期) なので全ラインで同じ位相になる */
+   909サンプル/ライン (227.25周期。ラインごとの位相進みは小さいため実用上
+   全ラインでほぼ同じ位相として扱える) */
 static void __not_in_flash_func(emit_head)(uint16_t *dst, bool with_burst)
 {
     fill_samples(dst, NTSCV_H_SYNC_SAMPLES, NTSCV_LEVEL_SYNC);
@@ -167,7 +168,7 @@ static void __not_in_flash_func(emit_serr_line)(uint16_t *lp)
 }
 
 #if NTSCV_LONG_SYNC_VSYNC
-/* ロング同期行: 元ドライバの垂直同期 (同期[0,840) + 黒[840,908))。
+/* ロング同期行: 元ドライバの垂直同期 (同期[0,840) + 黒[840,909))。
    S_Aプリセットでのみ使用。半ライン間隔のパルス列を持たない。 */
 static void __not_in_flash_func(emit_long_sync_line)(uint16_t *lp)
 {
@@ -231,18 +232,16 @@ static void __not_in_flash_func(render_ij)(uint16_t *w, int l)
     int fontline = (z < 8) ? z : 7;
 
     if (zoom == 1) {
-        /* 9本目の走査線 (tl=8) は文字を一切描かない (背景のみ)。
-           8ラインフォントを9走査線に引き伸ばす際の最下段複製が、
-           最終行では画面最下端 (215ライン目) に文字の底辺として映り込み、
-           インターレースの半ラインオフセットでテキストの下に離れた
-           横線として見えるため。8ライン+1ライン空白の行間になる */
-        int blank_line = (tl == NTSCV_IJ_LINES_PER_ROW - 1);
+        /* 9本目の走査線 (tl=8) は8ライン目の複製を描く (縦に並べた塗り潰し
+           文字 (白■等) の上下の隙間をなくす)。カーソルは8ラインフォント内に
+           留める (9本目にも適用すると、最終行では画面最下端に文字の下へ
+           離れた点滅横線として見えるため) */
         for (int i = 0; i < NTSCV_IJ_COLS; i++) {
-            uint8_t bits = blank_line ? 0 : ntscv_font[code[i] * 8 + fontline];
+            uint8_t bits = ntscv_font[code[i] * 8 + fontline];
             uint8_t a = attr[i];
             if (a & NTSCV_IJ_ATTR_INVERT) bits = ~bits;
             /* カーソルも8ラインフォント内に留める */
-            if ((a & NTSCV_IJ_ATTR_CURSOR) && !blank_line) bits ^= ntscv_ij_cursor_xor;
+            if ((a & NTSCV_IJ_ATTR_CURSOR) && tl < 8) bits ^= ntscv_ij_cursor_xor;
             uint8_t mask = ij_extra_mask;
             for (int j = 0; j < 8; j++) {
                 uint16_t s = (bits & 0x80) ? NTSCV_LEVEL_WHITE : NTSCV_LEVEL_BLACK;
@@ -257,13 +256,12 @@ static void __not_in_flash_func(render_ij)(uint16_t *w, int l)
     }
     int ndots = 8 >> zsh;        /* このセルが担当するグリフ列数 */
     int dotw = 20 >> (3 - zsh);  /* 1ドットのサンプル幅: zoom 2→5, 4→10, 8→20 */
-    int blank_line = (tl == NTSCV_IJ_LINES_PER_ROW - 1); /* 9本目の走査線は背景のみ (上記と同じ理由) */
     for (int i = 0; i < NTSCV_IJ_COLS; i++) {
-        uint8_t bits = blank_line ? 0 : ntscv_font[code[i] * 8 + fontline];
+        uint8_t bits = ntscv_font[code[i] * 8 + fontline];
         uint8_t a = attr[i];
         if (a & NTSCV_IJ_ATTR_INVERT) bits = ~bits;
         /* 拡大時もカーソルは8ラインフォント内に留める */
-        if ((a & NTSCV_IJ_ATTR_CURSOR) && !blank_line) bits ^= ntscv_ij_cursor_xor;
+        if ((a & NTSCV_IJ_ATTR_CURSOR) && tl < 8) bits ^= ntscv_ij_cursor_xor;
         bits <<= (i & (zoom - 1)) * ndots; /* セル列位置が担当するグリフ断片 */
         uint16_t s_last = NTSCV_LEVEL_BLACK;
         for (int j = 0; j < ndots; j++) {
@@ -321,9 +319,7 @@ static void __not_in_flash_func(render_ij_color)(uint16_t *w, int l)
 {
     int row = ij_row_of_line[l];
     int tl = l - row * NTSCV_IJ_LINES_PER_ROW;
-    int fontline = (tl < 8) ? tl : 7; /* 9走査線 → 8ラインフォント (zoom=1固定) */
-    /* 9本目の走査線 (tl=8) は文字を描かない (render_ijと同じ理由) */
-    int blank_line = (tl == NTSCV_IJ_LINES_PER_ROW - 1);
+    int fontline = (tl < 8) ? tl : 7; /* 9走査線 → 8ラインフォント (zoom=1固定、9本目は最下段複製) */
     const uint8_t *code = ntscv_vram_codes + row * NTSCV_IJ_COLS;
     const uint8_t *attr = ntscv_vram_attrs + row * NTSCV_IJ_COLS;
     for (int i = 0; i < NTSCV_IJ_COLS; i++) {
@@ -332,10 +328,11 @@ static void __not_in_flash_func(render_ij_color)(uint16_t *w, int l)
         /* 文字ドット = 前景色 (暗位相持ち上げ)、背景ドット = 背景色 (生) */
         const uint16_t *fg = ij_color_run[0][a & 15][pi];
         const uint16_t *bg = ij_color_run[1][(a >> 4) & 15][pi];
-        uint8_t bits = blank_line ? 0 : ntscv_font[code[i] * 8 + fontline];
+        uint8_t bits = ntscv_font[code[i] * 8 + fontline];
         /* カーソルセル: 単色モードと同じXORマスクで反転する
-           (文字ドットと背景ドットの役割が入れ替わり、反転ブロックになる) */
-        if ((int)(row * NTSCV_IJ_COLS + i) == ntscv_ij_cursor_cell)
+           (文字ドットと背景ドットの役割が入れ替わり、反転ブロックになる)。
+           カーソルは8ラインフォント内に留める (render_ijと同じ理由) */
+        if ((int)(row * NTSCV_IJ_COLS + i) == ntscv_ij_cursor_cell && tl < 8)
             bits ^= ntscv_ij_cursor_xor;
         if (bits == 0 || fg == bg) {
             /* 全ドット同色 (空白セルが大半): 表から一括複製する。

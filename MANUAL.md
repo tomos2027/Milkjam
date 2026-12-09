@@ -32,7 +32,7 @@ For setup instructions, see [README.md](README.md).
 | NTSC composite output | GP3 | Same as IchigoJam_P (video out via 75Ω+560pF circuit) |
 | **SD card (FAT32)** | **GP6/8/10/11 + GP7** | CS=GP6, detect=GP7, MISO=GP8, CLK=GP10, MOSI=GP11 (time-shared with IN3/IN4/OUT1/OUT3/OUT4, toggle with SDON/SDOFF) |
 | I2C bus (sensors/OLED/RTC) | GP4 (SDA) / GP5 (SCL) | 3.3V, pull-ups required on module side |
-| External temp sensor DS18B20 | GP27 | Shared with IN1 input (toggle with `EJ "DS18B20",1`, needs 4.7kΩ pull-up) |
+| External temp sensor DS18B20 | GP27 | Shared with IN1 input (toggle with `EJ DS18B20 1`, needs 4.7kΩ pull-up) |
 | On-board LED | GP2 | Heartbeat (approx. 1Hz blink = running, approx. 8Hz = hardfault) |
 | **WiFi chip (CYW43) reserved** | **GP23/24/25/29** | **Not usable for other purposes** (Pico 2 W hardware constraint) |
 | USB keyboard | Type-C port | USB host |
@@ -66,22 +66,16 @@ All sensors are optional. Detected at boot; `PW: xxx OK/FAIL` is printed on UART
 
 ### Boot sequence
 1. Title: `Milkjam 1.6.1 (IchigoJam BASIC by jig.jp)`
-2. WiFi init (`PW: cyw43 init OK` / takes 1-2s, display stays alive)
+2. WiFi init (takes 1-2s, display stays alive)
 3. Auto-connect if SSID is saved (NTP sync starts ~3s after connect, writes to RTC on success)
-4. Sensor/OLED init (`PW: BME280 OK` etc.), periodic reading every 1 second
+4. Sensor/OLED init, periodic reading every 1 second
 
-### UART diagnostics (GP0 TX, 115200bps)
+### UART hardfault diagnostics (GP0 TX, 115200bps)
+
+Normal boot, WiFi, sensor, and PSG diagnostic logs are not printed. Only a hardfault emits the following.
 
 | Message | Meaning |
 |---|---|
-| `PW: cyw43 init OK` / `FAIL` | WiFi chip init |
-| `PW: link=3 (Ns)` | Connection state (3=IP acquired, -2=SSID not found, -3=wrong password) |
-| `PW: sntp start` / `PW: NTP recv` | NTP sync started / response received |
-| `PW: SYNCTIME ok` / `fail` | Result of EJ "SYNCTIME" |
-| `PW: RTC set` | Time written to RTC (DS3231) |
-| `PW: OLED OK` / `FAIL` | OLED detected |
-| `PW: BME280 OK` etc. | Each sensor (BH1750/LTR390/VL53L0X/DS3231/DS18B20) |
-| `PW: TB auto OK` / `err` | ThingsBoard auto-send result |
 | `HF core=0 pc=... cfsr=...` | Register dump on hardfault (see Troubleshooting) |
 
 ### LED diagnostics
@@ -134,7 +128,7 @@ SWITCH 0-2          ... stops the AP + web server; auto-reconnects to the home W
   canvas size, `[再接続]`/`[再読み込み]` reconnect the WebSocket / reload the page
 - Supported: `VIDEO 1-4` (monochrome/zoom) and `VIDEO 9`/`VIDEO 10` color (`COLOR`/`PAL`/`ATTR`) —
   reproduced exactly like NTSC
-- AP settings: `EJ "SETAPSSID"` / `EJ "SETAPPASS"` (flash saved; default SSID `Milkjam-xxxx`, pass `12345678`)
+- AP settings: `EJ SETAPSSID` / `EJ SETAPPASS` (flash saved; default SSID `Milkjam-xxxx`, pass `12345678`)
 - **If the connection stalls or drops (PC-side setting)**: Linux WiFi power save and NetworkManager
   background scanning can pause the traffic for seconds. Disable power save on the PC:
   ```sh
@@ -143,12 +137,13 @@ SWITCH 0-2          ... stops the AP + web server; auto-reconnects to the home W
 - Only one client can be connected (the **newest browser wins**). Connection status is shown in the
   status line (`connected t=XXs rx=.. f=.. m=.. p=.. r=.. e=.. tx=.. up=..`)
 - While the AP is active there is no internet: ThingsBoard send / NTP sync pause
-  (`SWITCH 0-2` resumes them). `EJ "APC"` is refused with `AP Mode Active` while the AP runs
+  (`SWITCH 0-2` resumes them). `EJ APC` is refused with `AP Mode Active` while the AP runs
 
 ### HDMI/LCD pin exclusivity (`LCDON` / `LCDOFF`)
 
 The TFT LCD (GP12-16) **shares pins** with the DVI HDMI sock (GP12-19), so the two are used **exclusively**
-to avoid driving signals into the wrong peripheral. The lock state is saved to flash and survives reboot.
+to avoid driving signals into the wrong peripheral. The lock state and display mode are saved to flash and survive reboot.
+The factory/unset-flash state is **LCDOFF**, and the board starts in DVI (HDMI) mode.
 
 | Command | Action |
 |---|---|
@@ -159,7 +154,7 @@ to avoid driving signals into the wrong peripheral. The lock state is saved to f
   - `SWITCH 0` while LCDON → `HDMI disabled (LCDOFF to use)`
   - `SWITCH 2` while LCDOFF → `LCD disabled (LCDON to use)`
 - **NTSC (GP3) is not a shared pin and can always be selected**
-- `LCDON`/`LCDOFF` while in NTSC mode changes only the lock state (use `SWITCH 2` afterwards to enter the LCD)
+- `LCDON` switches to LCD (TFT) even from NTSC/WEB. Returning to NTSC/WEB with `SWITCH 1`/`SWITCH 3` preserves the LCDON lock state
 
 ### TFT LCD (ILI9341) wiring
 
@@ -217,72 +212,75 @@ Programs can be saved to an FAT32 SD card (≤32GB recommended; reformat SDXC as
 
 ## 5. EJ command reference
 
-**Basic form**: `EJ "CMD"[,"ARG"]` — quotes are optional (`EJ CMD` / `EJ CMD,ARG`). Responses are printed on screen.
+**Standard form**: `EJ CMD [ARG]` — like no15d, no quotes are needed and the command and argument are separated by whitespace. The argument is read through the end of the line, preserving case, spaces, colons, and symbols. Legacy `EJ "CMD"[,"ARG"]` / `EJ CMD,ARG` forms remain supported.
 
 ### WiFi / time
 | Command | Description |
 |---|---|
-| `EJ "SETSSID","<ssid>"` | Save SSID (flash) |
-| `EJ "SETPWD","<pass>"` | Save password |
-| `EJ "SETTOKEN","<token>"` | Save ThingsBoard access token |
-| `EJ "SETSSIDHEX"/"SETPWDHEX"/"SETTOKENHEX","<hex>"` | Hex input (for mixed-case/symbols: 2 digits × N bytes) |
-| `EJ "APC"` | Connect (waits up to 15s, shows link state). **Refused while the WEB AP runs** |
-| `EJ "APD"` | Disconnect. **While the WEB AP runs: stops the AP → auto-reconnects to the home WiFi** |
-| `EJ "APS"` | Connection state (1/0) |
-| `EJ "SETAPSSID","<ssid>"` | **WEB display mode (SWITCH 3) AP SSID** (default `Milkjam-xxxx`) |
-| `EJ "SETAPPASS","<pass>"` | **WEB display mode AP password** (8-64 chars, default `12345678`) |
-| `EJ "GETAPSSID"` / `EJ "GETAPPASS"` | **Show the WEB display mode AP settings** |
-| `EJ "RECONNECT"` / `EJ "RECONNECT",<min>` | Auto-reconnect interval (0=OFF, minutes) |
-| `EJ "SYNCTIME"` | NTP sync + **write to RTC** (returns current time instantly if already synced) |
-| `EJ "GETTIME"` | RTC time as JST `YYYY-MM-DDTHH:MM:SS` |
-| `EJ "SETTIME","2026-10-14T12:00:00"` | Write to RTC (JST input) |
-| `EJ "GETIP"` / `GETSSID` / `GETPWD` / `GETTOKEN` | Show settings |
+| `EJ SETSSID <ssid>` | Save SSID (flash) |
+| `EJ SETPWD <pass>` | Save password |
+| `EJ SETTOKEN <token>` | Save ThingsBoard access token |
+| `EJ SETSSIDHEX/SETPWDHEX/SETTOKENHEX <hex>` | Hex input (for mixed-case/symbols: 2 digits × N bytes) |
+| `EJ APC` | Connect (waits up to 15s, shows link state). **Refused while the WEB AP runs** |
+| `EJ APD` | Disconnect. **While the WEB AP runs: stops the AP → auto-reconnects to the home WiFi** |
+| `EJ APS` | Connection state (1/0) |
+| `EJ SETAPSSID <ssid>` | **WEB display mode (SWITCH 3) AP SSID** (default `Milkjam-xxxx`) |
+| `EJ SETAPPASS <pass>` | **WEB display mode AP password** (8-64 chars, default `12345678`) |
+| `EJ GETAPSSID` / `EJ GETAPPASS` | **Show the WEB display mode AP settings** |
+| `EJ RECONNECT` / `EJ RECONNECT <min>` | Auto-reconnect interval (0=OFF, minutes) |
+| `EJ SYNCTIME` | NTP sync + **write to RTC** → `Synced:<datetime>` |
+| `EJ GETTIME` | RTC time as JST `YYYY-MM-DDTHH:MM:SS` |
+| `EJ SETTIME 2026-10-14T12:00:00` | Write to RTC (JST input) |
+| `EJ GETIP` / `GETSSID` / `GETPWD` / `GETTOKEN` | Show settings |
 
 ### Sensor values (GET series)
 | Command | Display | Assignment value (x10 series) |
 |---|---|---|
-| `EJ "GETTEMP"` | `23.5` | 235 (0.1°C units) |
-| `EJ "GETEXTTEMP1"` / `"GETEXTTEMP2"` | `22.1` etc. | x10 (DS18B20 #1/#2) |
-| `EJ "GETHUM"` | `45.2` | x10 (0.1%RH) |
-| `EJ "GETPRESS"` | `1013.25` | x10 (**0.1hPa units** = 10132) |
-| `EJ "GETLUX"` | `120` | lux integer (BH1750) |
-| `EJ "GETLTRLUX"` | `45.3` | x10 (LTR390 lux2) |
-| `EJ "GETLTRUV"` | UV index value | x10 |
-| `EJ "GETLTRUVCPS"` | `123` | cps value (LTR390 UV count) |
-| `EJ "GETDISTANCE"` | `45.6` | x10 (0.1cm, 0 if invalid) |
+| `EJ GETTEMP` | `23.5` | 235 (0.1°C units) |
+| `EJ GETEXTTEMP1` / `GETEXTTEMP2` | `22.1` etc. | x10 (DS18B20 #1/#2) |
+| `EJ GETHUM` | `45.2` | x10 (0.1%RH) |
+| `EJ GETPRESS` | `1013.25` | x10 (**0.1hPa units** = 10132) |
+| `EJ GETLUX` | `120` | lux integer (BH1750) |
+| `EJ GETLTRLUX` | `45.3` | x10 (LTR390 lux2) |
+| `EJ GETLTRUV` | UV index value | x10 |
+| `EJ GETLTRUVCPS` | `123` | cps value (LTR390 UV count) |
+| `EJ GETDISTANCE` | `45.6` | x10 (0.1cm, 0 if invalid) |
 
 - `GETxxx2` forms return x100 numbers (e.g. `GETTEMP2` → 2350). Function form `?EJ("GETTEMP2")` also works (quotes optional: `?EJ(GETTEMP2)`)
-- **SET* value cache**: `EJ "SETTEMP","25"` etc. pins a value; `EJ "SETCLEAR"` releases; `EJ "SETALL"` caches all current values
-- **Offset calibration**: `EJ "OFFSETTEMP",1.5` etc. (5 types, saved to flash), `EJ "GETOFFSET"` shows, `EJ "OFFSETCLEAR"` resets all, `EJ "CALIBEXTTEMP"` auto-calibrates body temp and ext temp 2 against ext temp 1
+- **SET* value cache**: `EJ SETTEMP 25` etc. pins a value (`TEMP Set:25`); `EJ SETCLEAR` releases; `EJ SETALL` caches all current values
+- **Offset calibration**: `EJ OFFSETTEMP 1.5` etc. (5 types, saved to flash, `TmpOfs:1.5`), `EJ GETOFFSET` shows, `EJ OFFSETCLEAR` resets all, `EJ CALIBEXTTEMP` auto-calibrates body temp and ext temp 2 against ext temp 1
 
 ### ThingsBoard
 | Command | Description |
 |---|---|
-| `EJ "SENDTB"` | Send now → `TB Code:200` (SET* cache takes priority; cache cleared after send) |
-| `EJ "SENDTB",<sec>` | Set auto-send interval (flash, `0`=OFF) |
-| `EJ "GETQUEUE"` | `Queue:n/8 (RAM)` offline queue status |
-| `EJ "FLUSHQUEUE"` | Flush queue → `Flushed:n` |
-| `EJ "CLEARQUEUE"` | Clear queue |
+| `EJ SENDTB` | Send now → `TB Code:200` (SET* cache takes priority; cache cleared after send) |
+| `EJ SENDTB <sec>` | Set auto-send interval (flash, `0`=OFF) |
+| `EJ GETQUEUE` | `Queue:n/8 (RAM)` offline queue status |
+| `EJ FLUSHQUEUE` | Flush queue → `Flushed:n` |
+| `EJ CLEARQUEUE` | Clear queue |
+| `EJ QUEUESTORE` / `EJ QUEUESTORE RAM` | Show/select RAM storage (`LittleFS not available` for LITTLEFS) |
 
 `SENDTB` while WiFi is disconnected stores JSON with the measurement time into the queue (`Queued(n)`). Max 8 entries; oldest is dropped when full.
 
 ### OLED control
 | Command | Description |
 |---|---|
-| `EJ "OLEDFONT",0-4` | Font: 5x7 / 6x12 / **8x13 (default)** / 9x15 / 10x20 (saved to flash) |
-| `EJ "OLEDPAGE",1-5` / `EJ "NEXTSCR"` | Switch screens |
-| `EJ "OLEDON"` / `"OLEDOFF"` | Direct draw mode (stops/resumes the 5-screen display) |
-| `EJ "OLEDCUR",x,y` / `"OLEDCLEAR"` / `"OLEDPRINT","text"` | Direct drawing (baseline coordinates) |
+| `EJ OLEDFONT 0`-`4` / `EJ OLEDFONT 8x13` | Font by number/name: 5x7 / 6x12 / **8x13 (default)** / 9x15 / 10x20 (saved to flash) |
+| `EJ GETFONT` | Show current font |
+| `EJ OLEDPAGE 1`-`5` / `EJ NEXTSCR` | Switch screens |
+| `EJ OLEDON` / `EJ OLEDOFF` | Direct draw mode (stops/resumes the 5-screen display) |
+| `EJ OLEDCUR x,y` / `EJ OLEDCLEAR` / `EJ OLEDPRINT Hello world` | Direct drawing in direct mode (baseline coordinates, spaces preserved) |
 
 ### Others
 | Command | Description |
 |---|---|
-| `EJ "DS18B20",1` / `0` | Switch GP27 between DS18B20 / IN1 (saved to flash) |
-| `EJ "GETALL"` | All sensor values as JSON |
-| `EJ "GETCONF"` | Full status (VER/SSID/TOKEN/IP/RTC/queue/Auto/Recon/Font/Reset/offsets) |
-| `EJ "GETRESET"` | Reset cause (`POR`=power-on / `WDT`=watchdog) |
-| `EJ "HELP"` | Command list |
-| `EJ "VER"` | Version |
+| `EJ DS18B20 1` / `0` | Switch GP27 between DS18B20 / IN1 (saved to flash) |
+| `EJ GETALL` | All sensor values as JSON |
+| `EJ GETCONF` | Full status (VER/SSID/TOKEN/IP/RTC/queue/Auto/Recon/Font/Reset/offsets) |
+| `EJ GETRESET` | Reset cause (`POR`=power-on / `WDT`=watchdog) |
+| `EJ CLS` | Returns `Cleared` (no15d history-clear compatibility) |
+| `EJ HELP` | Command list |
+| `EJ VER` | Version |
 
 ---
 
@@ -326,25 +324,25 @@ EJ SYNCTIME,A    → A=1 (synced) / 0
 
 ## 8. OLED screen reference
 
-Cycle through the 5 screens with `EJ "OLEDPAGE",n` / `EJ "NEXTSCR"`.
+Cycle through the 5 screens with `EJ OLEDPAGE n` / `EJ NEXTSCR`.
 
 | Screen | Content |
 |---|---|
 | 1 Environment | Date / `JST hh:mm (weekday)` / temp + ext temp / humidity + pressure / lux + UV |
 | 2 Experiment | Ext temp 1 / ext temp 2 / lux / lux2 / `CPS:n D:n.n` |
-| 3 Calibration | The 5 offset values (change with `EJ "OFFSET*"`, calibrate while watching) |
+| 3 Calibration | The 5 offset values (change with `EJ OFFSET*`, calibrate while watching) |
 | 4 WiFi | Connection / auto-send interval / SSID / IP / queue count |
 | 5 Version | Version / sensor detection status |
 
-Top-right WiFi icon: connected = waves, disconnected = X. 5 fonts available (`EJ "OLEDFONT",0-4`, 8x13 default).
+Top-right WiFi icon: connected = waves, disconnected = X. 5 fonts available (`EJ OLEDFONT 0-4`, 8x13 default).
 
 ## 9. ThingsBoard integration guide
 
 1. Create a device in ThingsBoard and copy its **access token**
 2. Configure Milkjam:
 ```
-EJ "SETTOKEN","<access token>"
-EJ "SENDTB"          -> TB Code:200
+EJ SETTOKEN <access token>
+EJ SENDTB          -> TB Code:200
 ```
 3. Endpoint: `http://15sat.jp:8080/api/v1/<token>/telemetry` (same as ichigojam_iotpad_no15e)
 4. Payload (ThingsBoard timeseries API; `ts` is the exact UNIX milliseconds from NTP/RTC):
@@ -352,14 +350,14 @@ EJ "SENDTB"          -> TB Code:200
 {"ts":1791800000000,"values":{"temperature":23.5,"exttemp1":22.1,"exttemp2":-3.2,
  "humidity":45.2,"pressure":1013.25,"lux":120,"lux2":45.3,"uv_cps":123,"distance":45.6}}
 ```
-5. Auto-send: `EJ "SENDTB",60` (every 60s, survives reboot)
+5. Auto-send: `EJ SENDTB 60` (every 60s, survives reboot)
 6. **Offline queue**: sends while disconnected are queued automatically and flushed with their original `ts` when reconnected (max 8)
 
 ## 10. BASIC program samples
 
 ### Sensor logger (ThingsBoard every 60s)
 ```
-10 EJ "SENDTB",60
+10 EJ SENDTB 60
 20 PAD.IN [100]
 30 ? "T:";[100]/10;"C H:";[101]/10;"%"
 40 WAIT 300
@@ -377,14 +375,14 @@ EJ "SENDTB"          -> TB Code:200
 ### Alert when temperature exceeds a threshold
 ```
 10 EJ GETTEMP,A
-20 IF A>300 ? "HOT!":EJ "SENDTB"
+20 IF A>300 ? "HOT!":EJ SENDTB
 30 WAIT 60
 40 GOTO 10
 ```
 
 ## 11. WS2812 LED / NEO.* / PCA9685 / DISTANCE
 
-### WS2812B LEDs (WS.LED / WS.MODE / WS.PUT / WS.MATRIX / WS.XY / WS.SETUP)
+### WS2812B LEDs (WS.LED / WS.MODE / WS.PUT / WS.MATRIX / WS.XY / WS.SETUP / WS.BRIGHTNESS)
 ```
 10 WS.LED 9,4          ' 4 LEDs on OUT9 (shared with IN2)
 20 LET [0],40,0,0      ' green 40, red 0, blue 0
@@ -392,6 +390,7 @@ EJ "SENDTB"          -> TB Code:200
 ```
 For 8x8 matrices: `WS.MATRIX 8,8` + `WS.XY x,y,R,G,B` + `WS.LED 9,64`.
 The pixel data format is selected with `WS.MODE` (0=array GRB / 1=RGB332 / 2=RGB332x2 / 3=8KB dedicated buffer).
+`WS.BRIGHTNESS n` (alias `NEO.BRIGHTNESS`) sets global brightness of external WS2812 output to 0-255 (255=unchanged, reset by CLV).
 See `docs/Milkjam-BASIC-reference/WS.*.txt` and `docs/NEO_JA.md` (Japanese) for details.
 
 ### NeoPixel strips (NEO.*)
@@ -401,7 +400,7 @@ See `docs/Milkjam-BASIC-reference/WS.*.txt` and `docs/NEO_JA.md` (Japanese) for 
 30 NEO.STRIP 1,7,0,40,0
 ```
 Rotate/shift: `NEO.ROTATELEFT/RIGHT`, `NEO.SHIFTLEFT/RIGHT`.
-`NEOSCROLL.*` drives text scrolling on 8x8 dot matrices.
+`NEOSCROLL.*` drives text scrolling on 8x8 dot matrices, including `NEOSCROLL.TEXT.FONT 6` (IchigoJam 8x8 font) and `NEOSCROLL.CHR x,y,code{,color}` for character-code drawing.
 See `docs/NEO_JA.md` (Japanese) for details.
 
 ### PCA9685 (servos / PWM)
@@ -423,9 +422,9 @@ ECHO is a 5V output — use a voltage divider (1kOhm/2kOhm) to bring it down to 
 
 | Symptom | Fix |
 |---|---|
-| Does not boot / no display | Reflash the UF2. Check the TV input. For HDMI check that the TV supports 480p. Switch modes with `SWITCH` (no `PW: cyw43 init OK` on UART = boot failure) |
+| Does not boot / no display | Reflash the UF2. Check the TV input. For HDMI check that the TV supports 480p and switch modes with `SWITCH`. UART prints a register dump only on hardfault |
 | Nothing on HDMI | Run `SWITCH 0`. The output is 720x480p60 (TV-compatible 480p) because some TVs reject 640x480 VGA. Check the DVI sock wiring (GP12-19) |
-| Nothing on the TFT | Run `LCDON` then `SWITCH 2` (blocked while LCD is disabled). Check the wiring (SCK=GP14/MOSI=GP15/CS=GP13/DC=GP16/RESET=GP12) and 3.3V power. If the screen stays white, lower `TFT_SPI_BAUD` in `src/tft.h` to 15.75MHz |
+| Nothing on the TFT | Run `LCDON` (`SWITCH 2` is blocked while LCD is disabled). Check the wiring (SCK=GP14/MOSI=GP15/CS=GP13/DC=GP16/RESET=GP12) and 3.3V power. If the screen stays white, lower `TFT_SPI_BAUD` in `src/tft.h` to 15.75MHz |
 | `HDMI disabled` / `LCD disabled` is printed | The HDMI/LCD pin exclusivity is active. Use `LCDOFF` to return to HDMI, or `LCDON` to use the LCD |
 | `SD init error` / `SD FS error` | Check card insertion and wiring (CS=GP6/MISO=GP8/CLK=GP10/MOSI=GP11/detect=GP7). **FAT32 required** (reformat SDXC/exFAT). Modules without a CD pin: tie GP7 to GND |
 | SD save fails | Check the `SD read/write error` details. Poor-quality cards automatically fall back to 100kHz. Avoid cards that fail the write verification |
@@ -433,11 +432,11 @@ ECHO is a 5V output — use a voltage divider (1kOhm/2kOhm) to bring it down to 
 | `Sync Failed` | NTP unreachable. Reconnect with `APC` then retry `SYNCTIME`. Check DNS on the router |
 | Time off by 9 hours | RTC stores **UTC, displays JST** by design. Update with `SYNCTIME` or set manually with `SETTIME` |
 | `TB Code` other than 200 | Check token (`GETTOKEN`) and the device in ThingsBoard. `401`=invalid token |
-| OLED blank | Check wiring (SDA=GP4/SCL=GP5), address 0x3C. `PW: OLED FAIL` on UART = not detected |
+| OLED blank | Check wiring (SDA=GP4/SCL=GP5) and address 0x3C. Try `EJ OLEDON` for direct drawing |
 | LED fast blink (~8Hz) | Hardfault. Record the UART dump (`HF core=... pc=... cfsr=...`) to identify the cause |
-| `EJ xxx` returns `Unknown:xxx` | Check the command name (`EJ "HELP"`). Watch comma separation when omitting quotes |
+| `EJ xxx` returns `Unknown:xxx` | Check the command name (`EJ HELP`). Watch comma separation when omitting quotes |
 | Keyboard not working | Connect the keyboard directly to the Type-C port (some PC USB hubs don't work) |
-| No DS18B20 values | Run `EJ "DS18B20",1` (switches GP27 to OneWire; takes effect after init). Check the 4.7kΩ pull-up |
+| No DS18B20 values | Run `EJ DS18B20 1` (switches GP27 to OneWire; takes effect after init). Check the 4.7kΩ pull-up |
 | Browser shows nothing / connection stalls | Check `SWITCH 3` (if the status `up=` resets, the device rebooted). Verify the AP (Milkjam-xxxx) connection and `http://192.168.4.1`. Try the `[再接続]` (reconnect) / `[再読み込み]` (reload) buttons. Disable WiFi power save on the PC (`iw dev wlan0 set power_save off`) |
 
 ---

@@ -26,6 +26,7 @@ static inline int video_clock_is_ntsc() {
 //TFT液晶 (GP12-16) はDVI (HDMI、GP12-19) とピンを共用するため排他で使用する:
 //LCDONコマンドで1にするとHDMI (SWITCH 0) への切替を禁止し、
 //LCDOFFコマンドで0にするとLCD (SWITCH 2) への切替を禁止する (安全のため、flashに保存)
+//初期/消去済みflash (0xFF) はLCDOFFとして扱い、LCDONは保存値1のときだけ有効
 //NTSC (GP3) は排他ピンではないため常に切替可能
 uint8_t lcd_enabled = 0;
 

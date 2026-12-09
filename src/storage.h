@@ -5,6 +5,7 @@
 #ifndef __STORAGE_H__
 #define __STORAGE_H__
 #include "all_includes.h"
+#include "pico/flash.h"
 
 #define FLASH_IJ_OFFSET (PICO_FLASH_SIZE_BYTES - FLASH_SECTOR_SIZE * 2)//SAVE0,LOAD0で操作するセクタの先頭(一番最後のセクタはKBDの設定値などを保存するのに使うので、その1つ前のセクタ)
 #define EEPROM_OFFSET 100
@@ -28,6 +29,35 @@ uint8_t* get_flash(uint32_t offset) {
     return (uint8_t*)(XIP_BASE + offset);
 }
 
+//NTSC中はcore1へフラッシュ操作を委譲し、core0のDMA割込みを継続する。
+//実体はsound.h (include順の関係で前方宣言)。
+static int __not_in_flash_func(flash_core1_op_and_wait)(uint32_t offset, const uint8_t* data);
+
+//core1のPSG/映像処理がXIP停止中にフラッシュを読まないよう、SDKのロックアウト付き
+//安全区間で消去・書込する。データはROMが要求する4バイトアライメントを保証する。
+static uint8_t flash_sector_write_buffer[FLASH_SECTOR_SIZE] __attribute__((aligned(4)));
+typedef struct {
+    uint32_t offset;
+    const uint8_t* data;
+} flash_sector_write_params;
+
+static void __attribute__((noinline)) __not_in_flash_func(flash_sector_write_proc)(void* param) {
+    const flash_sector_write_params* p = (const flash_sector_write_params*)param;
+    flash_range_erase(p->offset, FLASH_SECTOR_SIZE);
+    flash_range_program(p->offset, p->data, FLASH_SECTOR_SIZE);
+}
+
+//戻り値: 0=成功、1=安全区間の確保/復帰失敗
+static int flash_write_sector_safe(uint32_t offset, const uint8_t* data) {
+    memcpy(flash_sector_write_buffer, data, FLASH_SECTOR_SIZE);
+    if (ntsc_active()) {
+        return flash_core1_op_and_wait(offset, flash_sector_write_buffer);
+    }
+    flash_sector_write_params params = { offset, flash_sector_write_buffer };
+    int rc = flash_safe_execute(flash_sector_write_proc, &params, 2000);
+    return rc == PICO_OK ? 0 : 1;
+}
+
 // err:1 no_err:0
 static int IJB_save(int n, uint8* list, int size) {
     _g.lastfile = n;
@@ -35,22 +65,17 @@ static int IJB_save(int n, uint8* list, int size) {
     if (0 <= n && n < N_FLASH_STORAGE) {
         uint32_t offset = calc_flash_offset(n);
         if (ntsc_active()) {
-            //NTSC動作中は映像を止めずに書き込む (save_video_mode_configと同じ方式:
-            //DMAチェーンはSRAMだけで動くため割り込み禁止中も同期信号は保たれ、画面は書込中一時フリーズするだけ)
-            int save = save_and_disable_interrupts();
-            flash_range_erase(offset, FLASH_SECTOR_SIZE);
-            flash_range_program(offset, list, FLASH_SECTOR_SIZE);
-            restore_interrupts(save);
-            //長い割り込み禁止で走査線カウンタが表示位置からずれたので、位相を合わせ直す
-            ntsc_release();
-            ntsc_init();
+            //DVIと同様、書込み中は一旦停止してDMA/PWM状態を完全にリセットする
+            bool active = video_active();
+            video_off(0);
+            res = flash_write_sector_safe(offset, list);
+            if (active) video_on();
         } else {
             //DVIモードは書込中に映像を維持できないため、停止/再開する (停止状態だったら再開しない)
             bool active = video_active();
             video_off(0);
             int save = save_and_disable_interrupts();
-            flash_range_erase(offset, FLASH_SECTOR_SIZE);
-            flash_range_program(offset, list, FLASH_SECTOR_SIZE);
+            res = flash_write_sector_safe(offset, list);
             //フラッシュ書込後はDMA完了割込みが再開しないことがあるため次回開始時にDMAブロックをリセットする
             hstx_block_reset_pending = true;
             if (active) {
@@ -58,7 +83,6 @@ static int IJB_save(int n, uint8* list, int size) {
             }
             restore_interrupts(save);
         }
-        res = 0;
     } else if (EEPROM_OFFSET <= n && n < EEPROM_OFFSET + EEPROM_SIZE) {
         res = write_eeprom((n - EEPROM_OFFSET) * SIZELIMIT, list, SIZELIMIT);
     } else {

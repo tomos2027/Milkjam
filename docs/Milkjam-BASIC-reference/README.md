@@ -53,7 +53,8 @@ NTSC モードでのみ動作するコマンドは
 - `VIDEO` 9 (32x24 16 色) / 10 (42x27 16 色)
 - `WS.LED` ポート選択式 (0=内蔵 LED・1-6=OUT1-6・7=LED・9-11=OUT9-11)
 - `WS.MODE` / `WS.PUT` / `WS.MATRIX` / `WS.XY` / `WS.SETUP` WS2812 マトリクス・専用バッファ
-- `NEO.*` / `NEOSCROLL.*` WS2812 ストリップ・ドットマトリクス (docs/NEO_JA.md 参照)
+- `WS.BRIGHTNESS` / `NEO.BRIGHTNESS` WS2812 送信時の全体輝度 (0-255)
+- `NEO.*` / `NEOSCROLL.*` WS2812 ストリップ・ドットマトリクス (IchigoJam 8x8フォント・`NEOSCROLL.CHR` 対応、docs/NEO_JA.md 参照)
 - `RGB()` RGB332 変換 (COLOR 引数にも使用可)
 - `PCA9685.*` I2C 16ch PWM/サーボ (docs/PCA9685_JA.md 参照)
 - `DISTANCE()` HC-SR04 超音波距離センサ

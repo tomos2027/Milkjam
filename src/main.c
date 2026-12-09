@@ -3,6 +3,19 @@
 #define IJB_VER 161
 #include "all_includes.h"
 
+#ifdef MILKJAM_BOOT_TRACE
+#define BOOT_TRACE(stage) trace_stage(stage)
+#define BOOT_TRACE_ONCE(flag, stage) do { \
+    if (!(flag)) { \
+        (flag) = 1; \
+        BOOT_TRACE(stage); \
+    } \
+} while (0)
+#else
+#define BOOT_TRACE(stage) ((void)0)
+#define BOOT_TRACE_ONCE(flag, stage) ((void)0)
+#endif
+
 STATIC void exec(char* s) {
     key_flg.bkinsert = key_flg.insert;
     key_flg.insert = 1;
@@ -27,19 +40,28 @@ STATIC void exec(char* s) {
 
 int main() {
     pico_init();
+    BOOT_TRACE("pico");
     video_output_init();
+    BOOT_TRACE("video");
     ichigojam_init();
+    BOOT_TRACE("ij");
+#ifndef MILKJAM_MINIMAL_NTSC
     //Pico W: タイトル表示後にWiFi初期化+自動接続 (IOTPAD)
     //※cyw43_arch_initのファームウェアロード(~1-2秒)は画面を維持したまま実行される
     //  (NTSC割り込みが最優先のため表示は生きている。SSID未保存なら何もしない)
     iotpad_wifi_bootinit();
+    BOOT_TRACE("wifi");
     //PICO2内蔵LED: ブート時ハートビートシーケンス (HDMI=2回点滅、NTSC=3回点滅+3秒消灯→正常/エラー表示)
     //※cyw43_arch_init成功後にLEDを操作できるため、iotpad_wifi_bootinit()の後で呼ぶ
     heartbeat_boot_sequence();
+    BOOT_TRACE("heartbeat");
     //Pico W: IOTPADセンサー初期化 (I2Cバスはichigojam_init内のi2c0_initでGP4/5設定済み)
     iotpad_sensors_init();
+    BOOT_TRACE("sensors");
     //Pico W: IOTPAD OLED初期化 (SSD1306 128x64)
     iotpad_oled_init();
+    BOOT_TRACE("oled");
+#endif
 
     char* linebuf = (char*)ram + OFFSET_RAM_LINEBUF;
     if (*linebuf) {
@@ -57,22 +79,19 @@ int main() {
 
         key_flg.insert = key_flg.bkinsert;
     }
-    //メインループ停滞検出 (診断): 周回が滞留したらUARTに出力する。
-    //500ms以上=重大滞留 (MAIN STALL)、30ms以上=軽微滞留 (MAIN SLOW、キー入力の
-    //途切れの原因特定用: lwIPロック待ち、I2C/センサー読み取り等の有無を判別できる)。
-    //※RUN実行中はexec()がブロックするため本ログは正常動作でも出る (仕様)
+    BOOT_TRACE("preloop");
+#ifdef MILKJAM_BOOT_TRACE
+    uint8_t trace_loop = 0;
+    uint8_t trace_cursor = 0;
+    uint32_t trace_report_last = 0;
+#endif
     uint32_t web_loop_last = to_ms_since_boot(get_absolute_time());
     while (1) {
+        BOOT_TRACE_ONCE(trace_loop, "loop");
+#ifdef MILKJAM_BOOT_TRACE
+        trace_main_loops++;
+#endif
         uint32_t web_loop_now = to_ms_since_boot(get_absolute_time());
-        if (web_loop_now - web_loop_last > 500) {
-            char dbg[48];
-            snprintf(dbg, sizeof dbg, "MAIN STALL %ums\n", (int)(web_loop_now - web_loop_last));
-            iotpad_dbg_str(dbg);
-        } else if (web_loop_now - web_loop_last > 30) {
-            char dbg[48];
-            snprintf(dbg, sizeof dbg, "MAIN SLOW %ums\n", (int)(web_loop_now - web_loop_last));
-            iotpad_dbg_str(dbg);
-        }
         //診断: メインループ周回時間の最大値を1秒ごとに公開 (OLEDに表示)。
         //セクション別の最大所要時間とタイマー割込み時間 (is) も比較し、
         //最も時間を消費した処理のタグをOLEDに表示する
@@ -92,18 +111,6 @@ int main() {
                 }
                 iotpad_diag_loop_ms = loop_max;
                 iotpad_diag_worst_idx = (int8_t)worst_idx;
-                //キー入力レイテンシの区間別最大値をUARTに出力する (OLEDには出さない)。
-                //u=USBレポート処理→key_getKey (ms)、p=key_getKey→screen_putc (µs)、
-                //s=screen_putc→HSTX行走査 (µs)、i=タイマー全処理 (µs)
-                if (kbd_diag_activity) {
-                    char dbg[96];
-                    snprintf(dbg, sizeof dbg, "K u%lums p%luus s%luus i%luus\n",
-                             (unsigned long)(kbd_diag_rx_to_pop_max_us / 1000),
-                             (unsigned long)kbd_diag_pop_to_echo_max_us,
-                             (unsigned long)kbd_diag_echo_to_scan_max_us,
-                             (unsigned long)iotpad_diag_isr_us);
-                    iotpad_dbg_str(dbg);
-                }
                 kbd_diag_rx_to_pop_max_us = 0;
                 kbd_diag_pop_to_echo_max_us = 0;
                 kbd_diag_echo_to_scan_max_us = 0;
@@ -113,22 +120,37 @@ int main() {
             }
         }
         web_loop_last = web_loop_now;
+#ifdef MILKJAM_BOOT_TRACE
+        if (web_loop_now - trace_report_last >= 1000) {
+            trace_report_last = web_loop_now;
+            trace_puts("\r\nBT stat");
+            trace_kv("t", web_loop_now);
+            trace_kv("loop", trace_main_loops);
+            trace_kv("usb", trace_usb_ticks);
+            trace_kv("tmr", trace_timer_ticks);
+            trace_kv("irq", ntscv_debug_irq_count());
+            trace_kv("seq", ntscv_frame_seq);
+            trace_kv("hook", trace_hook_ticks);
+            trace_kv("copy", trace_copy_ticks);
+            trace_kv("ready", tvram_shadow_ready);
+            trace_kv("cur", _g.cursorflg);
+            trace_kv("key", (uint8_t)*keybuf);
+            trace_kv("diag", ntsc_diag_error);
+            trace_kv("va", video_active());
+            trace_puts("\r\n");
+        }
+#endif
         //HSTX映像チェーンの自己修復 (timer()が停止検知したときのみ動く)
         IOTPAD_DIAG_TIME(2, hstx_selfheal_tick());
-        //USBホストスタックをメインループでも処理する (タイマー割込み内のtuh_taskは
-        //60Hzまでの呼び出しになるため、キー入力の受付が最大1フレーム遅れていた。
-        //割込み禁止で直列化しタイマーISR内の呼び出しと競合しないようにする。
-        //RUN実行中はメインループが止まるため、ESC入力はタイマーISR側の呼び出しが担う)
-        IOTPAD_DIAG_TIME(0, {
-            int usb_save = save_and_disable_interrupts();
-            tuh_task();
-            restore_interrupts(usb_save);
-        });
+        //USBホスト処理は1ms専用タイマー (usb_timer) のみで実行する。
+        //ここで割込みを禁止してtuh_taskを呼ぶと、キーボード列挙中にNTSCのDMA割込みまで
+        //長時間停止し、カーソル表示とキー入力が約30秒遅れる。
         //キー入力の処理を重い定期処理 (OLED/WiFi/センサー等) の前に移動:
         //エコーが定期処理の完了待ちで遅れる (数文字溜まって一気に表示される) のを防ぐ。
         //溜まっている分は1周で全部処理する (RETURNで中断、次の周期へ)
         IOTPAD_DIAG_TIME(1, {
         screen_showCursor(1);
+        BOOT_TRACE_ONCE(trace_cursor, "cursor");
         IJB_random(1);
         bool any_key = false;
         int ch;
@@ -195,13 +217,14 @@ int main() {
         }
         });
         IOTPAD_DIAG_TIME(3, iotpad_wl_led_apply());//PICO2内蔵LED: timer()からのハートビート/診断希望状態を反映 (CYW43操作はメインスレッド限定)
+#ifndef MILKJAM_MINIMAL_NTSC
         IOTPAD_DIAG_TIME(4, iotpad_wifi_tick());//Pico W: WiFi再接続・NTP開始・状態LEDの管理 (IOTPAD)
         //※async contextと同期する処理を含むためメインスレッドからのみ呼ぶ (割り込み内は禁止)
         IOTPAD_DIAG_TIME(5, iotpad_web_tick());//Pico W: Web表示モードの画面転送タイマー鎖の自己修復 (ext_web.h)
         IOTPAD_DIAG_TIME(6, iotpad_sensors_read());//Pico W: IOTPADセンサー定期読み取り (1秒ごと、I2C/OneWire)
         IOTPAD_DIAG_TIME(7, iotpad_oled_update());//Pico W: IOTPAD OLED定期更新 (IOTPAD)
         IOTPAD_DIAG_TIME(8, iotpad_tb_tick());//Pico W: ThingsBoard自動送信 (IOTPAD)
-        psg_diag_tick();//音声アラームの実動作を1秒ごとにUARTへ出力 (OLEDには出さない)
+#endif
         IOTPAD_DIAG_TIME(9, if (_g.sleepflg) {
             _g.sleepflg = 0;
             //自動起動時は2秒待ってから、ESCが押されていなかったらプログラムを実行する

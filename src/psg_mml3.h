@@ -22,9 +22,6 @@ S_INLINE void psg_playMML(char* mml);
 void psg_playMML_multi(char* mml0, char* mml1, char* mml2);
 S_INLINE void psg_beep(int tone, int len);
 S_INLINE void psg_tempo(int tempo);
-void psg_diag_play_start(const char* m0, const char* m1, const char* m2);
-void psg_diag_note(int ch, int tone, uint16_t period);
-void psg_diag_beep(int tone, int len);
 
 // sound.h
 S_INLINE void sound_tick();
@@ -271,7 +268,6 @@ static void psg_process_voice(int ch) {
             // 多声PSGエミュモード: このchの周波数・音量をPSGレジスタへ
             if (s) {
                 psg_emu_set_period(ch, psg_emu_tone_to_period(s));
-                psg_diag_note(ch, s, psg_ch_period[ch]); //開始時のノート値を記録
                 psg_emu_set_volume(ch, st->volume);
                 psg_emu_set_tone_enable(ch, true); // トーン有効 (ノイズビットは維持)
             } else {
@@ -299,7 +295,6 @@ S_INLINE void psg_tick() {
 
 //===== 多声PLAY開始 =====
 void psg_playMML_multi(char* mml0, char* mml1, char* mml2) {
-    psg_diag_play_start(mml0, mml1, mml2); //MML開始ログ (音程比較用)
     // 2声以上指定 → 多声PSGエミュモード / 単声・停止 → PWMトーンモード (クリーンな音)
     if (mml1 != NULL || mml2 != NULL) {
         psg_emu_init(); // 前回の多声/SOUNDコマンドの状態をリセット
@@ -356,7 +351,6 @@ S_INLINE void psg_beep(int tone, int len) {
     _g.psglen = st->len;
     _g.psgmml = NULL;
     sound_switch(tone);
-    psg_diag_beep(tone, len);
 }
 
 //===== TEMPO (全声に適用) =====
