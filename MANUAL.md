@@ -38,7 +38,7 @@ For setup instructions, see [README.md](README.md).
 | USB keyboard | Type-C port | USB host |
 | UART (diagnostics) | GP0 (TX) | 115200bps |
 
-WS.LED (WS2812B): ports 1-7 (OUT1-6 + LED/GP2). Driven by PIO so the display and USB keyboard are not disturbed. Blocked on shared pins (ports 1/3/4) while SDON.
+WS.LED (WS2812B): official IchigoJam spec (`WS.LED n{,repeat}`, fixed to OUT1/GP8, GRB 3 bytes/LED from array [0], up to 119 LEDs). Driven by PIO so the display and USB keyboard are not disturbed. OUT1 (GP8) is shared with the SD MISO, so the output is blocked while SDON. Use `NEO.*` for other ports.
 
 ### Supported sensors and I2C addresses
 
@@ -237,7 +237,7 @@ Programs can be saved to an FAT32 SD card (≤32GB recommended; reformat SDXC as
 | Command | Display | Assignment value (x10 series) |
 |---|---|---|
 | `EJ GETTEMP` | `23.5` | 235 (0.1°C units) |
-| `EJ GETEXTTEMP1` / `GETEXTTEMP2` | `22.1` etc. | x10 (DS18B20 #1/#2) |
+| `EJ GETEXTTEMP1` / `GETEXTTEMP2` | `22.1` etc. | x10 (DS18B20 #1/#2; must be enabled with `EJ DS18B20 1`, 0 when disabled) |
 | `EJ GETHUM` | `45.2` | x10 (0.1%RH) |
 | `EJ GETPRESS` | `1013.25` | x10 (**0.1hPa units** = 10132) |
 | `EJ GETLUX` | `120` | lux integer (BH1750) |
@@ -274,7 +274,7 @@ Programs can be saved to an FAT32 SD card (≤32GB recommended; reformat SDXC as
 ### Others
 | Command | Description |
 |---|---|
-| `EJ DS18B20 1` / `0` | Switch GP27 between DS18B20 / IN1 (saved to flash) |
+| `EJ DS18B20 1` / `0` | Enable/disable the DS18B20 sensor (default OFF); switches GP27 between DS18B20 (OneWire) / IN1 (saved to flash) |
 | `EJ GETALL` | All sensor values as JSON |
 | `EJ GETCONF` | Full status (VER/SSID/TOKEN/IP/RTC/queue/Auto/Recon/Font/Reset/offsets) |
 | `EJ GETRESET` | Reset cause (`POR`=power-on / `WDT`=watchdog) |
@@ -382,16 +382,13 @@ EJ SENDTB          -> TB Code:200
 
 ## 11. WS2812 LED / NEO.* / PCA9685 / DISTANCE
 
-### WS2812B LEDs (WS.LED / WS.MODE / WS.PUT / WS.MATRIX / WS.XY / WS.SETUP / WS.BRIGHTNESS)
+### WS2812B LEDs (WS.LED — official IchigoJam spec)
 ```
-10 WS.LED 9,4          ' 4 LEDs on OUT9 (shared with IN2)
-20 LET [0],40,0,0      ' green 40, red 0, blue 0
-30 WS.LED 9,1
+10 CLV:LET [0],40,0,0  ' green 40, red 0, blue 0
+20 WS.LED 1            ' light LED 1 connected to OUT1 (GP8)
 ```
-For 8x8 matrices: `WS.MATRIX 8,8` + `WS.XY x,y,R,G,B` + `WS.LED 9,64`.
-The pixel data format is selected with `WS.MODE` (0=array GRB / 1=RGB332 / 2=RGB332x2 / 3=8KB dedicated buffer).
-`WS.BRIGHTNESS n` (alias `NEO.BRIGHTNESS`) sets global brightness of external WS2812 output to 0-255 (255=unchanged, reset by CLV).
-See `docs/Milkjam-BASIC-reference/WS.*.txt` and `docs/NEO_JA.md` (Japanese) for details.
+`WS.LED n{,repeat}` follows the official spec: the output is fixed to OUT1 (GP8) and the color data is GRB 3 bytes/LED starting from array [0] (up to 119 LEDs). With `repeat`, the n-LED pattern is repeated without latching across the tape length. Driven by PIO so the display and USB keyboard are not disturbed. OUT1 is shared with the SD MISO, so the output is blocked while SDON.
+Use `NEO.SETUP` for other ports (OUT2-6 / LED/GP2 / OUT9-11) and the Pico 2 W on-board LED (CYW43).
 
 ### NeoPixel strips (NEO.*)
 ```
@@ -436,7 +433,7 @@ ECHO is a 5V output — use a voltage divider (1kOhm/2kOhm) to bring it down to 
 | LED fast blink (~8Hz) | Hardfault. Record the UART dump (`HF core=... pc=... cfsr=...`) to identify the cause |
 | `EJ xxx` returns `Unknown:xxx` | Check the command name (`EJ HELP`). Watch comma separation when omitting quotes |
 | Keyboard not working | Connect the keyboard directly to the Type-C port (some PC USB hubs don't work) |
-| No DS18B20 values | Run `EJ DS18B20 1` (switches GP27 to OneWire; takes effect after init). Check the 4.7kΩ pull-up |
+| No DS18B20 values | Run `EJ DS18B20 1` (switches GP27 to OneWire; effective immediately, first value after ~1s). Check the 4.7kΩ pull-up |
 | Browser shows nothing / connection stalls | Check `SWITCH 3` (if the status `up=` resets, the device rebooted). Verify the AP (Milkjam-xxxx) connection and `http://192.168.4.1`. Try the `[再接続]` (reconnect) / `[再読み込み]` (reload) buttons. Disable WiFi power save on the PC (`iw dev wlan0 set power_save off`) |
 
 ---

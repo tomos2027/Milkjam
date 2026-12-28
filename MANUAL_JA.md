@@ -38,7 +38,7 @@ Milkjam (IchigoJam BASIC 1.6.1 4K版ベース / Raspberry Pi Pico 2 W) の使用
 | USBキーボード | Type-Cポート直結 | USBホスト |
 | UART (診断出力) | GP0 (TX) | 115200bps (書込・診断用) |
 
-WS.LED (WS2812B): ポート1-7 (OUT1-6＋LED/GP2)。PIO送信のため表示やUSBキーボードは乱れません。SDON中は共有ピン (ポート1/3/4) への送信はブロックされます。
+WS.LED (WS2812B): 公式IchigoJam仕様 (`WS.LED n{,repeat}`、OUT1/GP8固定、配列[0]からGRB 3要素/LED、最大119個)。PIO送信のため表示やUSBキーボードは乱れません。OUT1 (GP8) はSDのMISOと共有のため、SDON中の送信はブロックされます。他のポートは `NEO.*` を使用して下さい。
 
 ### 対応センサーとI2Cアドレス
 
@@ -248,7 +248,7 @@ FAT32形式のSDカード (≤32GB推奨、SDXCはFAT32で再フォーマット)
 | コマンド | 表示 | 代入値 (×10系) |
 |---|---|---|
 | `EJ GETTEMP` | `23.5` | 235 (0.1℃単位) |
-| `EJ GETEXTTEMP1` / `GETEXTTEMP2` | `22.1` 等 | ×10 (DS18B20 1本目/2本目) |
+| `EJ GETEXTTEMP1` / `GETEXTTEMP2` | `22.1` 等 | ×10 (DS18B20 1本目/2本目、`EJ DS18B20 1` での有効化が必要、無効時は0) |
 | `EJ GETHUM` | `45.2` | ×10 (0.1%RH) |
 | `EJ GETPRESS` | `1013.25` | ×10 (**0.1hPa単位**=10132) |
 | `EJ GETLUX` | `120` | lux整数値 (BH1750) |
@@ -285,7 +285,7 @@ WiFi未接続時の`SENDTB`は取得時刻付きJSONをキューへ (`Queued(n)`
 ### その他
 | コマンド | 説明 |
 |---|---|
-| `EJ DS18B20 1` / `0` | GP27をDS18B20用/IN1用に切替 (flash保存) |
+| `EJ DS18B20 1` / `0` | DS18B20センサーの有効/無効切替 (既定OFF)。GP27をDS18B20用 (OneWire) / IN1用に切替、flash保存 |
 | `EJ GETALL` | 全センサー値JSON一括 |
 | `EJ GETCONF` | 総合状態 (VER/SSID/TOKEN/IP/RTC/キュー/Auto/Recon/Font/Reset/オフセット) |
 | `EJ GETRESET` | リセット原因 (`POR`=電源投入 / `WDT`=ウォッチドッグ) |
@@ -393,16 +393,15 @@ EJ SENDTB          → TB Code:200
 
 ## 11. WS2812 LED / NEO.* / PCA9685 / DISTANCE
 
-### WS2812B LED (WS.LED / WS.MODE / WS.PUT / WS.MATRIX / WS.XY / WS.SETUP / WS.BRIGHTNESS)
+### WS2812B LED (WS.LED — 公式IchigoJam仕様)
 ```
-10 WS.LED 9,4          ' OUT9 (IN2共有) に4個接続の例
-20 LET [0],40,0,0      ' 緑40 赤0 青0
-30 WS.LED 9,1
+10 CLV:LET [0],40,0,0  ' 緑40 赤0 青0
+20 WS.LED 1            ' OUT1 (GP8) 接続の1個目を点灯
 ```
-8x8 マトリクスは `WS.MATRIX 8,8` + `WS.XY x,y,R,G,B` + `WS.LED 9,64`。
-色データの格納形式は `WS.MODE` で切替 (0=配列GRB/1=RGB332/2=RGB332x2/3=専用バッファ8KB)。
-`WS.BRIGHTNESS n` (別名 `NEO.BRIGHTNESS`) で外部WS2812の全体輝度を0-255で設定できます (255=等倍、CLVで復帰)。
-詳細は `docs/Milkjam-BASIC-reference/WS.*.txt` と `docs/NEO_JA.md`。
+`WS.LED n{,repeat}` は公式仕様で、出力は OUT1 (GP8) 固定、色データは配列[0]から
+GRB 3要素/LED (最大119個)。repeatを指定するとn個分のパターンをテープ長分タイル状に繰り返し送信します。
+PIO送信のため表示やUSBキーボードは乱れません。OUT1はSDのMISOと共有のため、SDON中はブロックされます。
+他のポート (OUT2-6/LED/GP2/OUT9-11) やPico 2 W内蔵LED (CYW43) は `NEO.SETUP` で使用します。
 
 ### NeoPixel ストリップ (NEO.*)
 ```
@@ -448,7 +447,7 @@ ECHO は 5V 出力のため分圧抵抗 (1kΩ/2kΩ) で 3.3V に下げて下さ�
 | `EJ xxx`が`Unknown:xxx` | コマンド名確認 (`EJ HELP`)。引用符なし入力時はカンマ区切りに注意 |
 | キーボードが効かない | Type-Cポート直結のUSBキーボードを使用 (PC経由のUSBハブは不可の場合あり) |
 | ブラウザに画面が出ない / 接続が止まる | `SWITCH 3`を確認 (ステータスの`up=`がリセットされたらデバイス再起動)。AP (Milkjam-xxxx) への接続と`http://192.168.4.1`を確認。`[再接続]`/`[再読み込み]`ボタンを試す。PC側はWiFi省電力を無効化 (`iw dev wlan0 set power_save off`) |
-| DS18B20の値が出ない | `EJ DS18B20 1` (GP27をOneWireに切替、初期化後に有効)。4.7kΩプルアップを確認 |
+| DS18B20の値が出ない | `EJ DS18B20 1` (GP27をOneWireに切替、実行直後に有効、初回値は約1秒後)。4.7kΩプルアップを確認 |
 
 ---
 
