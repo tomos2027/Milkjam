@@ -358,8 +358,13 @@ static void iotpad_ej_exec(const char* cmd, const char* arg, char* resp, int res
     //===== DS18B20 ON/OFF (GP27=IN1をDS18B20 OneWireと共有) =====
     else if (strcmp(cmd, "DS18B20") == 0) {
         if (*arg == 0) {
-            //状態表示
-            snprintf(resp, resp_len, "DS18B20:%d", ds18b20_enabled ? 1 : 0);
+            //状態表示 (診断: rst=presence有無 rom=ReadROMのCRC(-1=未試行) n=検出数、CRC不一致ROMは?付き)
+            int n = snprintf(resp, resp_len, "DS18B20:%d rst=%d rom=%d n=%d",
+                ds18b20_enabled ? 1 : 0, ds18b20_diag_rst ? 1 : 0, ds18b20_diag_rom, ds18b20_count);
+            for (int i = 0; i < ds18b20_count && n < (int)resp_len - 20; i++) {
+                n += snprintf(resp + n, resp_len - n, " %016llX%s",
+                    (unsigned long long)ds18b20_addr_val[i], ds18b20_crc_ok[i] ? "" : "?");
+            }
         } else {
             int v = atoi(arg);
             bool en = (v > 0);
@@ -371,16 +376,11 @@ static void iotpad_ej_exec(const char* cmd, const char* arg, char* resp, int res
                 uint8_t flag = en ? 1 : 0;
                 iotpad_save_config(&flag, PW_CFG_DS18B20_OFF, 1);
                 if (en) {
-                    //GP27をOneWireに切り替え
-                    ds18b20_count = 0;
-                    gpio_init(DS18B20_PIN);
-                    gpio_pull_up(DS18B20_PIN);
-                    if (ow_reset()) {
-                        ds18b20_count = 1;
+                    //GP27をOneWireに切り替えてSearch ROMで最大2個検出
+                    if (ds18b20_init()) {
                         ds18b20_request_convert();
-                        EJ_RESP("DS18B20:1 ON");
+                        EJ_RESP(ds18b20_count > 1 ? "DS18B20:1 ON (2 devices)" : "DS18B20:1 ON");
                     } else {
-                        ds18b20_count = 0;
                         EJ_RESP("DS18B20:1 (no device)");
                     }
                 } else {

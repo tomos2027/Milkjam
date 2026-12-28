@@ -274,7 +274,8 @@ Programs can be saved to an FAT32 SD card (≤32GB recommended; reformat SDXC as
 ### Others
 | Command | Description |
 |---|---|
-| `EJ DS18B20 1` / `0` | Enable/disable the DS18B20 sensor (default OFF); switches GP27 between DS18B20 (OneWire) / IN1 (saved to flash) |
+| `EJ DS18B20 1` / `0` | Enable/disable the DS18B20 sensor (default OFF); switches GP27 between DS18B20 (OneWire) / IN1 (saved to flash). The display may flicker briefly during execution (auto-recovered) |
+| `EJ DS18B20` | Status display (rst=bus presence, rom=Read ROM CRC result, n=detected count, ROM addresses; `?` = CRC mismatch, possible clone sensor) |
 | `EJ GETALL` | All sensor values as JSON |
 | `EJ GETCONF` | Full status (VER/SSID/TOKEN/IP/RTC/queue/Auto/Recon/Font/Reset/offsets) |
 | `EJ GETRESET` | Reset cause (`POR`=power-on / `WDT`=watchdog) |
@@ -434,6 +435,7 @@ ECHO is a 5V output — use a voltage divider (1kOhm/2kOhm) to bring it down to 
 | `EJ xxx` returns `Unknown:xxx` | Check the command name (`EJ HELP`). Watch comma separation when omitting quotes |
 | Keyboard not working | Connect the keyboard directly to the Type-C port (some PC USB hubs don't work) |
 | No DS18B20 values | Run `EJ DS18B20 1` (switches GP27 to OneWire; effective immediately, first value after ~1s). Check the 4.7kΩ pull-up |
+| 2nd DS18B20 not detected (n=1) / one reads near 0°C | Likely a clone sensor (unreliable search response/CRC). The responding sensor is kept. Check `n=` and ROMs (duplicate addresses?) with `EJ DS18B20` |
 | Browser shows nothing / connection stalls | Check `SWITCH 3` (if the status `up=` resets, the device rebooted). Verify the AP (Milkjam-xxxx) connection and `http://192.168.4.1`. Try the `[再接続]` (reconnect) / `[再読み込み]` (reload) buttons. Disable WiFi power save on the PC (`iw dev wlan0 set power_save off`) |
 
 ---

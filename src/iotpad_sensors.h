@@ -41,7 +41,10 @@ static bool ds18b20_requested = false;
 static uint64_t ds18b20_request_time = 0;
 static int ds18b20_count = 0;
 static uint64_t ds18b20_addr_val[2]; // OneWire ROMアドレス
-static uint8_t ds18b20_crc_ok[2];
+static uint8_t ds18b20_crc_ok[2]; //各ROMのCRC結果 (1=OK、クローン品は不一致のことがある)
+static bool ds18b20_diag_rst = false; //診断: 最後のreset/presence結果 (EJ DS18B20で表示)
+static int ds18b20_diag_rom = -1; //診断: Read ROMのCRC結果 (-1=未試行)
+static uint8_t ds18b20_read_index = 0; //定期読み取り中の読み取り対象 (0/1、2個読み取りを別ループパスに分割)
 
 //DS18B20有効フラグ (EJ "DS18B20",1/0 で切替、flash保存)
 static bool ds18b20_enabled = false;
@@ -368,6 +371,7 @@ static bool ow_reset() {
     busy_wait_us(70);
     bool present = !gpio_get(DS18B20_PIN); //LOW=存在
     busy_wait_us(410);
+    ds18b20_diag_rst = present; //診断記録
     return present;
 }
 static void ow_write_byte(uint8_t b) {
@@ -383,49 +387,161 @@ static uint8_t ow_read_byte() {
     }
     return b;
 }
+//1-Wire CRC8 (多項式x^8+x^5+x^4+1、反射入力0x8C) — ROMとスクラッチパッドの検証用
+static uint8_t ow_crc8(const uint8_t* data, int len) {
+    uint8_t crc = 0;
+    while (len--) {
+        uint8_t b = *data++;
+        for (int i = 0; i < 8; i++) {
+            uint8_t mix = (crc ^ b) & 1;
+            crc >>= 1;
+            if (mix) crc ^= 0x8C;
+            b >>= 1;
+        }
+    }
+    return crc;
+}
+//Read ROM (0x33): 1個のみ接続時はROMが得られる (旧FWのSkip ROM読み出しと同系の単純トランザクション)
+//※2個以上では衝突するため検出の主経路には使わない (Search失敗時のフォールバック専用)
+//※CRC不一致でもROMを採用する (クローン品はCRCが標準と合わないことがある。count=1ならSkip ROMでROM不要)
+static bool ds18b20_read_rom(uint64_t* out) {
+    if (!ow_reset()) return false;
+    ow_write_byte(0x33); // Read ROM
+    uint8_t rom[8];
+    for (int i = 0; i < 8; i++) rom[i] = ow_read_byte();
+    ds18b20_diag_rom = (rom[7] == ow_crc8(rom, 7)) ? 1 : 0; //診断記録 (判定には使わない)
+    memcpy(out, rom, 8);
+    return true;
+}
+//Match ROMでスクラッチパッドを読み、ROMが実デバイスとして応答するか確認する (ゴミROM/死んだデバイスの除去用)
+//※クローン品でスクラッチパッドCRCが合わない場合はfalseになる (呼び出し側で両方NGなら両方残す)
+static bool ds18b20_test_rom(uint64_t rom) {
+    if (!ow_reset()) return false;
+    ow_write_byte(0x55); // Match ROM
+    for (int i = 0; i < 8; i++) {
+        ow_write_byte((rom >> (i * 8)) & 0xFF);
+    }
+    ow_write_byte(0xBE); // Read Scratchpad
+    uint8_t sp[9];
+    for (int i = 0; i < 9; i++) sp[i] = ow_read_byte();
+    //無応答/バス異常の全FF・全00パターンを除外 (全00はCRC値も00一致するためCRCチェックでは検出できない)
+    bool all_ff = true, all_00 = true;
+    for (int i = 0; i < 9; i++) {
+        if (sp[i] != 0xFF) all_ff = false;
+        if (sp[i] != 0x00) all_00 = false;
+    }
+    return !all_ff && !all_00 && (sp[8] == ow_crc8(sp, 8));
+}
+//Search ROM (Maxim標準、last_discrepancy方式) — 最大2個まで検出
+//検出順はROMアドレス昇順 ([0]=1個目、[1]=2個目)。デバイスの付け替えで1/2の割当が入れ替わる
+//※CRC不一致でもROMを採用 (クローン品はCRC/サーチ応答が不正確なことがあるため、合否はMatch ROM後の温度で判断)
+//※「読み→読み→書き」のインターリーブはNTSC周期割り込み (63.5µs) のジッタに弱く、
+//  割り込み許可では2個目が検出できないため、全サーチ中は割り込み禁止する (1パス約12ms)。
+//  検出後にntscv_resync()でDMAリングを再構成し、表示のロールを解消する (ext_ws.hのWS2812送信と同一策)
 static bool ds18b20_init() {
     gpio_init(DS18B20_PIN);
     gpio_pull_up(DS18B20_PIN);
-    if (!ow_reset()) return false;
-    //ROMサーチで2個のデバイスを検出 (簡易: Search ROM)
-    uint64_t addr[2];
-    ds18b20_count = 0;
-    //最初のデバイス
-    ow_reset();
-    ow_write_byte(0xF0); // Search ROM
-    uint64_t rom = 0;
-    for (int i = 0; i < 64; i++) {
-        bool bit = ow_read_bit();
-        bool nbit = ow_read_bit();
-        if (!bit && !nbit) { //衝突 — 0方向を選択
-            ow_write_bit(false);
-        } else if (bit && !nbit) { //1のみ
-            ow_write_bit(true);
-            rom |= (1ULL << i);
-        } else if (!bit && nbit) { //0のみ
-            ow_write_bit(false);
-        } else { //両方1 = デバイスなし
-            return false;
+    ds18b20_diag_rom = -1; //Searchが成功した場合は未試行
+    int best = 0;
+    uint64_t best_addr[2] = {0, 0};
+    uint8_t best_crc[2] = {0, 0};
+    //2回試行 (1回目で2個目の検出に失敗した場合に備える)。成功個数は劣化させない
+    for (int attempt = 0; attempt < 2 && best < 2; attempt++) {
+        int found = 0;
+        uint64_t addr[2] = {0, 0};
+        uint8_t crc[2] = {0, 0};
+        uint8_t last_disc = 0; //前回の最後の衝突ビット (1..64、0=列挙完了)
+        uint32_t irq = save_and_disable_interrupts(); //全サーチ中は割り込み禁止
+        while (found < 2) {
+            if (!ow_reset()) break;
+            ow_write_byte(0xF0); // Search ROM
+            uint8_t rom[8] = {0};
+            uint8_t disc = 0;
+            bool ok = true;
+            for (int bit = 0; bit < 64; bit++) {
+                bool b1 = ow_read_bit();
+                bool b2 = ow_read_bit();
+                bool bitval;
+                if (b1 && b2) { //両方1=応答デバイスなし
+                    ok = false;
+                    break;
+                }
+                if (b1 != b2) {
+                    bitval = b1; //全デバイスが一致
+                } else { //00=衝突
+                    if (bit + 1 < last_disc) {
+                        bitval = (rom[bit >> 3] >> (bit & 7)) & 1; //前回と同じ経路
+                    } else if (bit + 1 == last_disc) {
+                        bitval = true; //前回0を選んだ位置で1に分岐して次のデバイスへ
+                    } else {
+                        bitval = false;
+                        disc = bit + 1;
+                    }
+                }
+                ow_write_bit(bitval);
+                if (bitval) rom[bit >> 3] |= (uint8_t)(1 << (bit & 7));
+            }
+            if (!ok) break;
+            crc[found] = (rom[7] == ow_crc8(rom, 7)) ? 1 : 0; //CRC不一致でも採用 (診断で?表示)
+            memcpy(&addr[found], rom, 8);
+            found++;
+            if (disc == 0) break; //全デバイス列挙完了
+            last_disc = disc;
+        }
+        restore_interrupts(irq);
+        if (found > best) {
+            best = found;
+            memcpy(best_addr, addr, sizeof(addr));
+            memcpy(best_crc, crc, sizeof(crc));
+        }
+        if (found == 0) break; //応答なしなら再試行しない
+    }
+    //長い割込み禁止中はNTSC DMAリングの再構築 (compose) が止まり、復帰後のarm_nextが
+    //実再生位置からずれる (ずれは自己修復しない → 映像がロールしたままになる)。
+    //ext_ws.hのWS2812送信と同一策として、ここでDMAリングをフィールド先頭から再構成する
+    if (ntsc_active()) {
+        ntscv_resync();
+    }
+    //2個検出時: 各ROMが実デバイスとして応答するか確認する
+    //(Searchの2パス目はクローン品でゴミROMになりやすく、そのままでは該当デバイスが0℃付近のゴミ値になる)
+    if (best == 2) {
+        bool t0 = ds18b20_test_rom(best_addr[0]);
+        bool t1 = ds18b20_test_rom(best_addr[1]);
+        if (t0 != t1) {
+            //片方だけ有効 → 有効な方だけ残す
+            if (!t0) { best_addr[0] = best_addr[1]; best_crc[0] = best_crc[1]; }
+            best = 1;
+        } else if (!t0) {
+            //両方NG: スクラッチパッドCRC非対応クローンの可能性 → ファミリコード (LSBバイト=0x28) で判定
+            bool f0 = ((best_addr[0] & 0xFF) == 0x28);
+            bool f1 = ((best_addr[1] & 0xFF) == 0x28);
+            if (f0 != f1) {
+                if (!f0) { best_addr[0] = best_addr[1]; best_crc[0] = best_crc[1]; }
+                best = 1;
+            }
         }
     }
-    addr[0] = rom;
-    ds18b20_count = 1;
-    //2個目 (簡易: Skip ROMを使い、1個のみ対応で十分なら省略)
-    //padは2個対応だが、OneWireのSearchは複雑 — まず1個のみ検出
-    //TODO: 2個目のSearch ROM実装
-    //skip ROM方式で1個のみ扱う場合:
-    ds18b20_addr_val[0] = addr[0];
-    return true;
+    //Search失敗時のフォールバック: Read ROMで1個だけでも拾う
+    if (best == 0 && ds18b20_read_rom(&best_addr[0])) {
+        best = 1;
+        best_crc[0] = (uint8_t)ds18b20_diag_rom;
+    }
+    memcpy(ds18b20_addr_val, best_addr, sizeof(best_addr));
+    memcpy(ds18b20_crc_ok, best_crc, sizeof(best_crc));
+    ds18b20_count = best;
+    return ds18b20_count > 0;
 }
 static void ds18b20_request_convert() {
     ow_reset();
     ow_write_byte(0xCC); // Skip ROM
     ow_write_byte(0x44); // Convert T
     ds18b20_requested = true;
+    ds18b20_read_index = 0;
     ds18b20_request_time = time_us_64();
 }
 static float ds18b20_read_temp(int index) {
     //index 0: 1個目 (ROMアドレス指定)、index 1: 2個目
+    //※スクラッチパッドのCRC検証はしない (旧FWと同一動作。クローン品はCRCが合わないことがある)
     if (ds18b20_count == 0) return 0;
     if (ds18b20_count == 1 && index > 0) return 0;
     ow_reset();
@@ -441,6 +557,13 @@ static float ds18b20_read_temp(int index) {
     ow_write_byte(0xBE); // Read Scratchpad
     uint8_t sp[9];
     for (int i = 0; i < 9; i++) sp[i] = ow_read_byte();
+    //無応答 (全FF) /バス異常 (全00) は0扱い (全FFは-0.06℃、全00は0.00℃のゴミ値になる)
+    bool all_ff = true, all_00 = true;
+    for (int i = 0; i < 9; i++) {
+        if (sp[i] != 0xFF) all_ff = false;
+        if (sp[i] != 0x00) all_00 = false;
+    }
+    if (all_ff || all_00) return 0;
     int16_t raw = ((int16_t)sp[1] << 8) | sp[0];
     return (float)raw / 16.0f;
 }
@@ -493,14 +616,11 @@ static void iotpad_sensors_init() {
     iotpad_dbg_str(rtc_ok ? "PW: DS3231 OK\n" : "PW: DS3231 FAIL\n");
     //DS18B20 (ds18b20_enabledがtrueの場合のみGP27をOneWireとして初期化、falseならIN1として維持)
     if (ds18b20_enabled) {
-        ds18b20_count = 0;
-        gpio_init(DS18B20_PIN);
-        gpio_pull_up(DS18B20_PIN);
-        if (ow_reset()) {
-            ds18b20_count = 1;
+        if (ds18b20_init()) { //Search ROMで最大2個検出
             ds18b20_request_convert();
         }
-        iotpad_dbg_str(ds18b20_count > 0 ? "PW: DS18B20 OK\n" : "PW: DS18B20 FAIL\n");
+        iotpad_dbg_str(ds18b20_count > 1 ? "PW: DS18B20 OK (2 devices)\n" :
+                       ds18b20_count > 0 ? "PW: DS18B20 OK\n" : "PW: DS18B20 FAIL\n");
     } else {
         ds18b20_count = 0;
         iotpad_dbg_str("PW: DS18B20 OFF\n");
@@ -589,17 +709,24 @@ static void iotpad_sensors_read() {
     }
 ds18b20:;
     //DS18B20 (ds18b20_enabledがtrueの場合のみ読み取り、ノンブロッキング)
+    //2個読み取りは1個あたり約5msかかるため、1個読むごとにメインループに戻す (連続で約10ms塞ぐのを回避)
     if (ds18b20_enabled && ds18b20_count > 0) {
         if (!ds18b20_requested) {
             ds18b20_request_convert();
+            ds18b20_read_index = 0;
         } else if (now - (ds18b20_request_time / 1000) >= 750) {
-            cur_t2 = ds18b20_read_temp(0);
-            if (ds18b20_count > 1) {
+            if (ds18b20_read_index == 0) {
+                cur_t2 = ds18b20_read_temp(0);
+            } else {
                 cur_t2b = ds18b20_read_temp(1);
             }
-            ds18b20_requested = false;
-            //次の変換を即座に開始
-            ds18b20_request_convert();
+            ds18b20_read_index++;
+            if (ds18b20_read_index >= ds18b20_count) {
+                ds18b20_read_index = 0;
+                ds18b20_requested = false;
+                //次の変換を即座に開始
+                ds18b20_request_convert();
+            }
         }
     }
 }
