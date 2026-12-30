@@ -116,6 +116,55 @@ make
 
 Write the `milkjam.uf2` file to the Pico 2 W (hold BOOT while plugging in, then drag & drop onto the RPI-RP2 drive).
 
+## MachiKania BASIC (phyllosoma port)
+
+The repository also includes `phyllosoma/`: [MachiKania Phyllosoma](https://github.com/machikania/phyllosoma) (a BASIC compiler by Katsumi + LCD/SD/keyboard systems by KenKen) ported to the **Milkjam wiring (ILI9341 LCD + SD card sharing SPI1 + USB keyboard)**. MachiKania BASIC with floating point, classes, a full-screen editor and FatFs runs on the same hardware as Milkjam.
+
+UF2 files (`dist/`):
+| File | Board | Keyboard |
+|---|---|---|
+| `machikania-pico2w-kb.uf2` | Pico 2 W | USB keyboard directly attached |
+| `machikania-pico2w.uf2` | Pico 2 W | PC serial console (USB CDC) |
+| `machikania-picow-kb.uf2` | Pico W | USB keyboard directly attached |
+| `machikania-picow.uf2` | Pico W | PC serial console (USB CDC) |
+
+- Pin assignment is shared with the Milkjam (IchigoJam) firmware: ILI9341 LCD (GP12-16), SD card (GP6/8/10/11, detect GP7), sound output GP20, I2C sensor bus GP4/5
+- **The SD card is always mounted** (no SDON/SDOFF concept); `C.LOAD`/`C.SAVE`/`FILES` etc. are available right after boot
+- **16-bit IN()/OUT() bit assignment** (follows the Milkjam IoTPad ports; free pins substitute for the pins permanently used by the SD card):
+
+| bit | Pin | Note | bit | Pin | Note |
+|---|---|---|---|---|---|
+| 0 | GP27 | IN1 (ADC1) | 8 | GP22 | OUT5 |
+| 1 | GP26 | IN2 (ADC0) | 9 | GP21 | OUT6 |
+| 2 | GP3 | (IN3 substitute, shared with USESPI CS) | 10 | GP28 | BTN (ADC2) |
+| 3 | GP4 | (IN4 substitute, shared with I2C SDA) | 11 | GP2 | LED |
+| 4 | GP0 | (OUT1 substitute, shared with UART TX) | 12 | GP20 | shared with sound output |
+| 5 | GP9 | OUT2 | 13 | GP27 | same as bit0 |
+| 6 | GP1 | (OUT3 substitute, shared with UART RX) | 14 | GP26 | same as bit1 |
+| 7 | GP5 | (OUT4 substitute, shared with I2C SCL) | 15 | GP9 | same as bit5 |
+
+- Buttons (`KEYS()`): UP=GP26 / LEFT=GP21 / RIGHT=GP22 / DOWN=GP27 / START=GP9 / FIRE=GP28 (BTN) — connect tact switches to GND
+- WiFi (same WiFi features as upstream MachiKania) works on both Pico 2 W and Pico W
+
+### Limitations
+- The LCD has no MISO line on the Milkjam wiring, so reading screen colors (`G_COLOR()` etc.) is not available
+- GP6/7/8/10/11 are permanently used by the SD card (no release command equivalent to `SDOFF`)
+- `ANA(3)` reads GP28 (ADC2), since GP29 belongs to the CYW43 WiFi chip. bit12 (GP20) is exclusive with `PLAY`/`BEEP`
+- `USESPI` (the SPI class) operates on the same SPI1 bus as the SD card and LCD (connect an external SPI device to the same bus lines, with its CS on GP3)
+- The BASIC object area is 176KB (shared RAM with the WiFi stack)
+
+### Build
+```sh
+cd phyllosoma
+# Pico 2 W (RP2350)
+mkdir -p build-pico2w && cd build-pico2w
+PICO_SDK_PATH=../pico-sdk cmake -DPICO_BOARD=pico2_w -DPICO_PLATFORM=rp2350-arm-s .. && make
+# Pico W (RP2040)
+mkdir -p build-picow && cd build-picow
+PICO_SDK_PATH=../pico-sdk cmake -DPICO_BOARD=pico_w -DPICO_PLATFORM=rp2040 .. && make
+```
+The LCD orientation etc. can be configured by a `MACHIKAP.INI` file in the SD card root (sample: `phyllosoma/RP2350LCD2/MACHIKAP.INI`; `HORIZONTAL`/`VERTICAL`/`LCD180TURN`/`LCD90TURN`/`LCDINVERT`).
+
 ## License
 
 ### IchigoJam core (IchigoJam_BASIC, src/)
@@ -135,6 +184,9 @@ The OLED font data (`src/oled_fonts.h`) is converted from the [U8g2](https://git
 
 ### WS2812 PIO program (`src/ws2812.pio`)
 Includes the ws2812 program from pico-examples (Copyright Raspberry Pi Ltd, BSD-3-Clause license).
+
+### MachiKania Phyllosoma (`phyllosoma/`)
+A snapshot of [machikania/phyllosoma](https://github.com/machikania/phyllosoma) adapted for the Milkjam wiring. Most of the code is under the LGPL-2.1 license (Katsumi/KenKen); some files are under KenKen's own license (non-commercial use). See `phyllosoma/LICENSE` / `phyllosoma/LICENSE.txt` and the header comment of each file for details.
 
 ### Notice
 - When using this code, check each license and follow each respective license.

@@ -135,6 +135,55 @@ make
 
 `milkjam.uf2`ファイルが作成できたらPico 2 Wに書き込む (BOOTボタンを押しながら接続し、RPI-RP2ドライブへドラッグ＆ドロップ)
 
+## MachiKania BASIC (phyllosoma移植)
+
+[MachiKania Phyllosoma](https://github.com/machikania/phyllosoma) (Katsumi氏のBASICコンパイラ + KenKen氏のLCD/SD/キーボードシステム) を **Milkjam配線 (ILI9341液晶 + SDカードがSPI1共有 + USBキーボード)** 向けに移植したファームウェアを `phyllosoma/` に同梱しています。浮動小数点・クラス・フルエディタ・FatFsを備えたMachiKania BASICを、Milkjamと同じハードウェアで動かせます。
+
+書き込み用UF2 (`dist/`):
+| ファイル | 対象 | キーボード |
+|---|---|---|
+| `machikania-pico2w-kb.uf2` | Pico 2 W | USBキーボード直結 |
+| `machikania-pico2w.uf2` | Pico 2 W | PC側シリアルコンソール (USB CDC) |
+| `machikania-picow-kb.uf2` | Pico W | USBキーボード直結 |
+| `machikania-picow.uf2` | Pico W | PC側シリアルコンソール (USB CDC) |
+
+- ピン割り当てはMilkjam (IchigoJam) ファームウェアと共通: 液晶ILI9341 (GP12-16)、SDカード (GP6/8/10/11、検出GP7)、サウンド出力GP20、I2CセンサーバスGP4/5
+- **SDカードは常時マウント** (SDON/SDOFFの概念なし)。`C.LOAD`/`C.SAVE`/`FILES`等を起動直後から使用可能
+- **IN()/OUT()の16ビット割り当て** (Milkjam IoTPad準拠。SDが常時使用するピンの代わりに空きピンを割当):
+
+| bit | ピン | 備考 | bit | ピン | 備考 |
+|---|---|---|---|---|---|
+| 0 | GP27 | IN1 (ADC1) | 8 | GP22 | OUT5 |
+| 1 | GP26 | IN2 (ADC0) | 9 | GP21 | OUT6 |
+| 2 | GP3 | IN3代替 (USESPI CSと共用) | 10 | GP28 | BTN (ADC2) |
+| 3 | GP4 | IN4代替 (I2C SDAと共用) | 11 | GP2 | LED |
+| 4 | GP0 | OUT1代替 (UART TXと共用) | 12 | GP20 | サウンド出力と共用 |
+| 5 | GP9 | OUT2 | 13 | GP27 | bit0と同一 |
+| 6 | GP1 | OUT3代替 (UART RXと共用) | 14 | GP26 | bit1と同一 |
+| 7 | GP5 | OUT4代替 (I2C SCLと共用) | 15 | GP9 | bit5と同一 |
+
+- ボタン (`KEYS()`): UP=GP26 / LEFT=GP21 / RIGHT=GP22 / DOWN=GP27 / START=GP9 / FIRE=GP28 (BTN) — GNDに接続したタクトスイッチで使用
+- WiFi (上流MachiKaniaと同じWiFi機能) はPico 2 W / Pico Wの両方で使用可
+
+### 制限事項
+- 液晶のMISO線がないため、画面色の読み取り (`G_COLOR()`等) は使用不可
+- GP6/7/8/10/11はSDカードが常時使用 (IchigoJamファームウェアの`SDON`/`SDOFF`相当の解放は不可)
+- `ANA(3)`はGP28 (ADC2) を読む (GP29はCYW43専用のため)。bit12 (GP20) は`PLAY`/`BEEP`と排他
+- `USESPI` (SPIクラス) はSD/LCDと同一SPI1バス上で動作 (外部SPIデバイスはSDと同じバス線に接続し、CSのみGP3へ)
+- BASICオブジェクト領域は176KB (WiFiスタックとRAMを共用するため)
+
+### ビルド
+```sh
+cd phyllosoma
+# Pico 2 W (RP2350)
+mkdir -p build-pico2w && cd build-pico2w
+PICO_SDK_PATH=../pico-sdk cmake -DPICO_BOARD=pico2_w -DPICO_PLATFORM=rp2350-arm-s .. && make
+# Pico W (RP2040)
+mkdir -p build-picow && cd build-picow
+PICO_SDK_PATH=../pico-sdk cmake -DPICO_BOARD=pico_w -DPICO_PLATFORM=rp2040 .. && make
+```
+画面の向き等はSDカード直下の`MACHIKAP.INI`で設定 (サンプル: `phyllosoma/RP2350LCD2/MACHIKAP.INI`。`HORIZONTAL`/`VERTICAL`/`LCD180TURN`/`LCD90TURN`/`LCDINVERT`)。
+
 ## ライセンス / license
 
 ### IchigoJam本体 / IchigoJam core (IchigoJam_BASIC, src/)
@@ -157,6 +206,9 @@ OLED表示用フォントデータ (`src/oled_fonts.h`) は [U8g2](https://githu
 
 ### WS2812 PIOプログラム (`src/ws2812.pio`)
 pico-examples の ws2812 プログラム (Copyright Raspberry Pi Ltd, BSD-3-Clause license) を収録しています。
+
+### MachiKania Phyllosoma (`phyllosoma/`)
+[machikania/phyllosoma](https://github.com/machikania/phyllosoma) のsnapshotをMilkjam配線向けに改変して収録しています。ほとんどのコードは LGPL-2.1 license (Katsumi/KenKen)、一部のファイルは KenKen氏の独自ライセンス (非商用利用) です。詳細は `phyllosoma/LICENSE` / `phyllosoma/LICENSE.txt` および各ファイルの冒頭コメントを参照してください。
 
 ### 利用時の注意 / Notice
 - このコードを利用する場合は、それぞれのライセンスを確認して、それぞれのライセンスに従ってください。
