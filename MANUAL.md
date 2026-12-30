@@ -190,7 +190,7 @@ Programs can be saved to an FAT32 SD card (≤32GB recommended; reformat SDXC as
 
 - **While SDON, I/O commands on the shared pins (IN3/IN4/OUT1/OUT3/OUT4) are blocked** (`IN`/`OUT`/`PWM`/`WS.LED`/`IR.IN`)
 - `SDOFF` releases the card and restores the I/O pins
-- Polling driver: the DVI/NTSC/TFT/WEB display stays alive during SD access (TFT pauses updates only, since it shares SPI1)
+- Polling driver: the DVI/NTSC/TFT/WEB display stays alive during SD access (the TFT time-shares SPI1; updates pause only for the moment an SD transfer is in progress)
 
 ### Commands
 

@@ -201,7 +201,7 @@ FAT32形式のSDカード (≤32GB推奨、SDXCはFAT32で再フォーマット)
 
 - **SDON中は共有ピン (IN3/IN4/OUT1/OUT3/OUT4) のI/O命令がブロック**されます (`IN`/`OUT`/`PWM`/`WS.LED`/`IR.IN`)
 - `SDOFF`でSDを解放すると、ピンはI/O状態に戻ります
-- ポーリング方式のためSD読み書き中もDVI/NTSC/TFT/WEBの表示は維持されます (TFTはSDとSPI1共用のため更新のみ一時停止)
+- ポーリング方式のためSD読み書き中もDVI/NTSC/TFT/WEBの表示は維持されます (TFTはSDとSPI1を時分割共有、SD転送実行中の瞬間のみ更新が止まります)
 
 ### コマンド
 
