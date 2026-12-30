@@ -221,6 +221,11 @@ int main() {
         IOTPAD_DIAG_TIME(4, iotpad_wifi_tick());//Pico W: WiFi再接続・NTP開始・状態LEDの管理 (IOTPAD)
         //※async contextと同期する処理を含むためメインスレッドからのみ呼ぶ (割り込み内は禁止)
         IOTPAD_DIAG_TIME(5, iotpad_web_tick());//Pico W: Web表示モードの画面転送タイマー鎖の自己修復 (ext_web.h)
+        //TFTモードでSDON中 (SDがSPI1占有中) も画面を更新する: 60Hzタイマーのtft_updateはSDON中
+        //スキップするため、このメインライン描画が代わりを務める (SPI1をSD⇔TFTで時分割共有)
+        if (video_output_mode == VIDEO_MODE_TFT && sd_pins_reserved) {
+            tft_update_mainline(_g.cursorflg);
+        }
         IOTPAD_DIAG_TIME(6, iotpad_sensors_read());//Pico W: IOTPADセンサー定期読み取り (1秒ごと、I2C/OneWire)
         IOTPAD_DIAG_TIME(7, iotpad_oled_update());//Pico W: IOTPAD OLED定期更新 (IOTPAD)
         IOTPAD_DIAG_TIME(8, iotpad_tb_tick());//Pico W: ThingsBoard自動送信 (IOTPAD)

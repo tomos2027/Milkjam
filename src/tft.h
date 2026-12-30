@@ -3,8 +3,9 @@
 //  LCDON中はSWITCH 0 (HDMI) への切替を禁止、LCDOFF中はSWITCH 2 (TFT) への切替を禁止 (SWITCHは排他を保証)
 //  SCK=GP14 (19番ピン)、MOSI=GP15 (20番ピン)、CS=GP13 (17番ピン)、DC=GP16 (21番ピン)、RESET=GP12 (16番ピン)
 //  VCC=3.3V、LEDA=3.3V (抵抗経由で明るさ調整可)、GND=GND、SDO (MISO) は未接続 (書き込み専用)
-//SPI1はSDカード (SDON〜SDOFF、共有ピンGP6/8/10/11) と共用のため、SD使用中は
-//そのフレームの画面更新をスキップし、SDOFF後に自動で再開する
+//SPI1はSDカード (SDON〜SDOFF、共有ピンGP6/8/10/11) と時分割共有する:
+//タイマー経由の通常描画はSDON中スキップし、SDON中はメインループのtft_update_mainlineが
+//SD操作の合間 (CS解放済み) に描画する (SDカードはCS=HIGH中はSPIトラフィックを無視するため共存可)
 //描画はvramとシャドウ (前回表示内容) の差分があるセルのみをSPIで書き込む (白/黒の2色、DVIと同じ表示)
 #ifndef __TFT_H__
 #define __TFT_H__
@@ -190,8 +191,14 @@ static void tft_push_cell(int x, int y, int ccx, int ccy) {
     tft_cs(false);
 }
 
-//60Hzタイマーから呼ばれる: vramとシャドウの差分があるセルのみILI9341へ書き込む
-static void tft_update(bool visible_cursor) {
+//vramとシャドウの差分があるセルのみILI9341へ書き込む
+//sd_coexist=false: 60Hzタイマーから呼ぶ通常経路。SDがSPI1使用中 (SDON中) は何もしない
+//sd_coexist=true:  メインラインからSDON中に呼ぶ描画経路。SPI1をSD⇔TFTで時分割共有する:
+//  SD操作と操作の間は必ずCS (GP6) HIGH解放済みのため、SDカードはTFT向けのSPIトラフィックを無視する。
+//  SD処理 (BASICコマンド実行) と本描画 (メインループ) は同一スレッドなので交差せず、
+//  タイマー側のtft_updateはSDON中スキップするためSPI1が同時に触られることもない。
+//  描画後にSPI1のbaudをSD側 (sd_read_hz) へ戻して次のSD転送に備える
+static void tft_update_impl(bool visible_cursor, bool sd_coexist) {
     if (!tft_active() || !vram) {
         return;
     }
@@ -215,8 +222,8 @@ static void tft_update(bool visible_cursor) {
     if (!any && ccx == tft_shadow_cx && ccy == tft_shadow_cy) {
         return;
     }
-    if (sd_pins_reserved) {
-        return;//SDカードがSPI1を使用中 → このフレームは更新しない (SDOFF後の次フレームで反映される)
+    if (sd_pins_reserved && !sd_coexist) {
+        return;//SDカードがSPI1を使用中 → このフレームは更新しない (メインラインのtft_update_mainlineが代わりに描画する)
     }
     tft_spi_init();
     if (tft_madctl_pending) {
@@ -242,6 +249,17 @@ static void tft_update(bool visible_cursor) {
     tft_shadow_invert = _g.screen_invert;
     tft_shadow_mag = _g.screen_big;
     tft_force_redraw = false;
+    if (sd_coexist) {
+        spi_set_baudrate(TFT_SPI, sd_read_hz);//SD側のbaudに戻す (次のSD転送向け、CSはHIGHで解放済み)
+    }
+}
+//60Hzタイマーから呼ばれる (SDON中はスキップ、描画はメインラインのtft_update_mainlineが担当)
+static void tft_update(bool visible_cursor) {
+    tft_update_impl(visible_cursor, false);
+}
+//メインループから呼ばれる (SDON中のTFT描画。SPI1をSD⇔TFTで時分割共有)
+static void tft_update_mainline(bool visible_cursor) {
+    tft_update_impl(visible_cursor, true);
 }
 
 //TFT表示を開始する (video_switch_mode・video_output_initから呼ばれる)
@@ -279,7 +297,7 @@ void tft_start() {
 }
 
 //video_offからの再開 (video_onから呼ばれる)
-//ハードウェアはそのまま (SDセッションも維持)、SD使用中は画面更新がスキップされ続けるだけ
+//ハードウェアはそのまま (SDセッションも維持)。SDON中の画面更新はメインラインのtft_update_mainlineが継続する
 void tft_resume() {
     tft_stopped = false;
     tft_force_redraw = true;

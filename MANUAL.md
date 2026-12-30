@@ -103,7 +103,7 @@ Normal boot, WiFi, sensor, and PSG diagnostic logs are not printed. Only a hardf
 - The mode and rotation are **saved to flash** and restored on the next boot
 - In NTSC mode the CPU runs at 157.5MHz, so BASIC executes slower than in the 270MHz modes
 - The TFT uses differential updates; static screens do not touch the SPI bus (monochrome 2-color display, same as DVI)
-- **The TFT shares SPI1 with the SD card**: while SDON (during SD read/write) the display update pauses
+- **The TFT time-shares SPI1 with the SD card**: while SDON the display keeps updating; it only pauses for the moment an SD transfer is in progress (SDOFF ends the SD session)
 
 ### WEB display mode (`SWITCH 3`) — display and input from a browser
 
