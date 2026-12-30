@@ -372,9 +372,15 @@ int lib_analog(int r0, int r1, int r2){
 		case 3:
 		case 16:
 		case IO_ADC3:
+#ifdef IO_ADC3_PORT
+			// Configurable ADC3 port (Milkjam wiring: GP29 is used by CYW43 WiFi, use another pin)
+			port=IO_ADC3_PORT;
+			input=IO_ADC3_PORT-26;
+#else
 			// ADC3
 			port=29;
 			input=3;
+#endif
 			break;
 		default:
 			// Invalid

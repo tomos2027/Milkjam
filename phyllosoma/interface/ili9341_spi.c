@@ -28,6 +28,11 @@ int Y_RES; // 縦方向解像度
 
 static inline void lcd_cs_lo() {
     asm volatile("nop \n nop \n nop");
+#ifdef LCD_SD_SHARED_SPI
+    // SPI bus is shared with the SD card (and the USESPI class): restore LCD baudrate
+    // The SD card ignores SPI traffic while its CS (and ours) is high
+    spi_set_baudrate(LCD_SPICH, LCD_SPI_BAUDRATE);
+#endif
     gpio_put(LCD_CS, 0);
     asm volatile("nop \n nop \n nop");
 }

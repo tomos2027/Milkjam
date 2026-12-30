@@ -161,6 +161,11 @@ void deselect (void)
 
 	CS_H();				/* Set CS# high */
 	rcvr_mmc(&d, 1);	/* Dummy clock (force DO hi-z for multiple slave SPI) */
+#ifdef LCD_SD_SHARED_SPI
+	/* SPI bus is shared with the LCD (Milkjam wiring): restore LCD baudrate
+	   so that the next LCD access runs at its full speed */
+	spi_set_baudrate(SD_SPICH, LCD_SPI_BAUDRATE);
+#endif
 }
 
 
@@ -174,6 +179,10 @@ int select (void)	/* 1:OK, 0:Timeout */
 {
 	BYTE d;
 
+#ifdef LCD_SD_SHARED_SPI
+	/* SPI bus is shared with the LCD (Milkjam wiring): use SD baudrate for SD access */
+	spi_set_baudrate(SD_SPICH, SD_SPI_BAUDRATE);
+#endif
 	CS_L();				/* Set CS# low */
 	rcvr_mmc(&d, 1);	/* Dummy clock (force DO enabled) */
 	if (wait_ready()) return 1;	/* Wait for card ready */

@@ -4,6 +4,10 @@
 
 # Select a configuration from following set statements
 
+# Milkjam wiring: Pico 2 W / Pico W + ILI9341 LCD + SD card on shared SPI1
+# (build with -DPICO_BOARD=pico2_w -DPICO_PLATFORM=rp2350-arm-s or -DPICO_BOARD=pico_w -DPICO_PLATFORM=rp2040)
+set(MACHIKANIA_BUILD milkjam_ili9341)
+
 # Raspberry Pi Pico + ILI9341 LCD
 # YD-RP2040 + ILI9341 LCD
 #set(MACHIKANIA_BUILD pico_ili9341)
@@ -29,7 +33,7 @@
 #set(MACHIKANIA_BUILD rp2350_lcd_2)
 
 # RP2350-PiZero
-set(MACHIKANIA_BUILD rp2350_pizero)
+#set(MACHIKANIA_BUILD rp2350_pizero)
 
 # Raspberry Pi Pico + NTSC Video out for Puerulus
 # YD-RP2040 + NTSC Video
@@ -101,6 +105,8 @@ if (PICO_BOARD STREQUAL "pico_w" OR PICO_BOARD STREQUAL "pico2_w")
 		set(MACHIKANIA_BUILD pico_w_restouch)
 	elseif (MACHIKANIA_BUILD STREQUAL "pico_picocalc")
 		set(MACHIKANIA_BUILD pico_w_picocalc)
+	elseif (MACHIKANIA_BUILD STREQUAL "milkjam_ili9341")
+		# Keep the Milkjam configuration for Pico W / Pico 2 W
 	else()
 		set(MACHIKANIA_BUILD pico_w_ili9341)
 	endif()
