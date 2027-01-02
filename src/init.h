@@ -77,6 +77,7 @@ static void trace_stage(const char* stage) {
 //([0]はKBD用、[1]はビデオモード、[2]-[186]はWiFi/IOTPAD設定 (ext_wifi.h) が使用中のため衝突しない末尾を使う)
 #define CFG_TFT_FLIP_OFF 187//TFT液晶の180°回転設定 (SWITCH 2,1)
 #define CFG_LCD_ENABLED_OFF 188//LCDON/LCDOFFの排他状態 (1=LCD使用中: HDMIへの切替を禁止)
+#define CFG_TFT_PANEL_OFF 189//TFTパネル種別 (SWITCH 2,<flip>,<type>: 0=ILI9341、1=ST7789+INVON、2=ST7789+INVOFF)
 
 //pico
 //グレースケールフレームバッファ (HSTX: 4bpp白=0xF黒=0x0、PicoDVIフォールバック: 2bpp白=0b11黒=0b00)
@@ -405,12 +406,14 @@ void ntsc_init() {
 }
 
 //flashの設定セクタからビデオ設定を読み込む
-//([0]はKBD用、[1]をビデオモード、[187]をTFTの180°回転、[188]をLCDON/LCDOFFの排他状態に使用)
+//([0]はKBD用、[1]をビデオモード、[187]をTFTの180°回転、[188]をLCDON/LCDOFFの排他状態、[189]をTFTパネル種別に使用)
 uint8_t get_video_mode_config() {
     const uint8_t* config = get_flash(get_config_offset());
     tft_flip = config[CFG_TFT_FLIP_OFF] != 0;
     //1だけをLCDONとし、初期/消去済みflash (0xFF) や不正値はLCDOFFとして扱う
     lcd_enabled = config[CFG_LCD_ENABLED_OFF] == 1;
+    //パネル種別: 初期/消去済みflash (0xFF) や不正値はILI9341として扱う
+    tft_panel_type = config[CFG_TFT_PANEL_OFF] <= TFT_PANEL_MAX ? config[CFG_TFT_PANEL_OFF] : TFT_PANEL_ILI9341;
     uint8_t mode = config[1];
     if (mode > VIDEO_MODE_WEB) {
         mode = VIDEO_MODE_DVI;
@@ -424,13 +427,14 @@ uint8_t get_video_mode_config() {
     return mode;
 }
 
-//ビデオモードとTFT回転・LCD排他状態をflashの設定セクタへ保存する
+//ビデオモードとTFT回転・LCD排他状態・パネル種別をflashの設定セクタへ保存する
 void save_video_mode_config(uint8_t mode) {
     uint32_t offset = get_config_offset();
     memcpy(tflash, get_flash(offset), FLASH_SECTOR_SIZE);
     tflash[1] = mode;
     tflash[CFG_TFT_FLIP_OFF] = tft_flip;//TFTの180°回転設定も併せて保存
     tflash[CFG_LCD_ENABLED_OFF] = lcd_enabled;//LCDON/LCDOFFの排他状態も併せて保存
+    tflash[CFG_TFT_PANEL_OFF] = tft_panel_type;//TFTパネル種別も併せて保存
     if (video_output_mode == VIDEO_MODE_DVI) {
         //DVIは書込中に映像を維持できないため、停止/再開する (停止状態だったら再開しない)
         bool active = video_active();
@@ -566,9 +570,22 @@ void video_switch_mode(uint8_t mode) {
 //TFT液晶 (GP12-16) はDVI (HDMI sock、GP12-19) とピンを共用するため排他で使用する (安全担保):
 //  LCDON中 (lcd_enabled=1) はSWITCH 0 (HDMI) をブロック、LCDOFF中 (lcd_enabled=0) はSWITCH 2 (LCD) をブロック
 //  NTSC (GP3) は排他ピンではないため常に切替可能
-void IJB_lcd(uint mode, int flip) {
+//type: TFTパネル種別 (0=ILI9341、1=ST7789+INVON、2=ST7789+INVOFF、-1=変更なし)。
+//  flash [189] に保存され起動時に復元。TFTモード中の変更はtft_update (タイマー側) が、
+//  TFTモード外での変更は次のtft_startが再初期化を行う (tft_reinit_pending)
+void IJB_lcd(uint mode, int flip, int type) {
     if (mode > VIDEO_MODE_WEB) {
         mode = VIDEO_MODE_DVI;
+    }
+    bool type_changed = false;
+    if (type >= 0 && type != (int)tft_panel_type) {
+        if (type > TFT_PANEL_MAX) {
+            put_str("Type 0-2 (0=ILI9341 1/2=ST7789)\n");
+            return;
+        }
+        tft_panel_type = (uint8_t)type;//パネル種別は不揮発設定のためモードガードの前に適用する
+        tft_reinit_pending = true;//再初期化はtft_update (タイマー側) または次のtft_startで行う
+        type_changed = true;
     }
     //HDMI/LCDピン排他のガード: 禁止されたモードへの切替はメッセージを表示して拒否する (プログラムは継続)
     if (mode == VIDEO_MODE_DVI && lcd_enabled) {
@@ -585,6 +602,8 @@ void IJB_lcd(uint mode, int flip) {
         if ((uint8)mode == video_output_mode) {
             save_video_mode_config(video_output_mode);//モード切替なしならここで保存 (切替時はvideo_switch_mode内で保存される)
         }
+    } else if (type_changed && (uint8)mode == video_output_mode) {
+        save_video_mode_config(video_output_mode);//モード切替なしならここで保存 (切替時はvideo_switch_mode内で保存される)
     }
     _g.display_mode = mode;
     if ((uint8)mode == video_output_mode) {
@@ -635,7 +654,7 @@ void IJB_lcdon() {
     if (_g.err) return;
     lcd_enabled = 1;
     if (video_output_mode != VIDEO_MODE_TFT) {
-        IJB_lcd(VIDEO_MODE_TFT, -1);//排他ガードはlcd_enabled=1の後なので通る。video_switch_mode内で設定が保存される
+        IJB_lcd(VIDEO_MODE_TFT, -1, -1);//排他ガードはlcd_enabled=1の後なので通る。video_switch_mode内で設定が保存される
     } else {
         save_video_mode_config(video_output_mode);//同じ状態でもLCDONとTFTモードを確実にflashへ保存する
     }
@@ -646,7 +665,7 @@ void IJB_lcdoff() {
     if (_g.err) return;
     lcd_enabled = 0;
     if (video_output_mode == VIDEO_MODE_TFT) {
-        IJB_lcd(VIDEO_MODE_DVI, -1);//排他ガードはlcd_enabled=0の後なので通る。video_switch_mode内で設定が保存される
+        IJB_lcd(VIDEO_MODE_DVI, -1, -1);//排他ガードはlcd_enabled=0の後なので通る。video_switch_mode内で設定が保存される
     } else {
         save_video_mode_config(video_output_mode);//同じ状態でもLCDOFFと現在のモードを確実にflashへ保存する
     }

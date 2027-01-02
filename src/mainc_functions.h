@@ -1,6 +1,19 @@
 //IchigoJamのmain.cの中にあった関数群
 #include "all_includes.h"
 
+//RUN中のバックグラウンド処理 (basic_executeの文ループ・IJB_wait・IJB_inputから呼ぶ)。
+//main()アイドルループと同一の定期処理をRUN中も継続させ、EJ GET*/PAD.INがRUN中でも
+//1秒周期の最新値を返すようにする (旧実装はmainループ専任のためRUN中に値が凍結していた)。
+//※TB自動送信・WiFi再接続はHTTP最大5秒/再接続最大15秒のブロッキングを含むためRUN中は呼ばない
+static uint32_t ijb_service_last_ms = 0;
+static void IJB_service() {
+    uint32_t now = to_ms_since_boot(get_absolute_time());
+    if (now - ijb_service_last_ms < 10) return; //10msスロットル (タイトループでの呼び出しコスト最小化)
+    ijb_service_last_ms = now;
+    iotpad_sensors_read(); //非ブロッキング (1ステップ≤約0.5ms、1秒周期ゲートは内部で管理)
+    iotpad_oled_update();  //非ブロッキング (500msスロットル+16バイト分割送信、内部で管理)
+}
+
 INLINE int IJB_peek(int ad) {
     if (ad < 0) {
         return 0;
@@ -41,6 +54,7 @@ STATIC void IJB_input(char** line) {
         if (stopExecute()) {
             break;
         }
+        IJB_service(); //INPUT待ちもセンサー/OLED更新を継続
         int key = key_getKey();
         if (key == '\n') {
             *line = (char*)(vram + ox + SCREEN_W * oy);

@@ -5,6 +5,7 @@
 //Raspberry Pi Pico 2 W ピン割り当て (IchigoJam Pと同一のGPIO番号)
 //Pico 2 W注意: GP23/24/25/29は内蔵WiFiチップ (CYW43) のSPIバス専用のためGPIO操作禁止
 //GP6/7/8/10/11はSDカード (SPI1、SDON中) と共有 (OUT/PWM/WS.LED/IR.INがブロックされる)
+//公式WS.LEDはOUT1 (GP8) 固定、NEO.*はNEOポート (0=内蔵LED (CYW43)、1-6=OUT1-6、7=LED/GP2、9-11=IN2-4共有) を使用
 #define LED 2
 #define BTN 28 // ADC2 (GNDとの間にボタンを接続、内部プルアップ)
 #define IN1 27 // ADC1

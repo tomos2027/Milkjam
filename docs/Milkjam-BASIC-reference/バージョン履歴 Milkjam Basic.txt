@@ -2,6 +2,20 @@
 
 
 1.6.1 (VER() = 16130)
+・TFT パネル種別対応: SWITCH 2,<flip>,<type> の第 3 引数で ILI9341 と
+  ST7789 (2.8 インチ 320x240) を同じ GP12-16 配線で使い分け
+  (0=ILI9341、1=ST7789 INVON あり、2=ST7789 INVON なし。フラッシュ保存、
+  起動時復元、TFT モード中の変更は即再初期化。白黒反転時は 1⇔2 で切替)
+・RUN 中もセンサー/OLED のバックグラウンド更新を継続
+  (basic_execute 文ループと WAIT 待機ループにフックを追加し、
+  EJ GET*/PAD.IN がプログラム実行中でも 1 秒周期の最新値を返すように修正。
+  TB 自動送信・WiFi 再接続はブロッキング処理のため従来どおり停止時のみ)
+・WS.LED を公式 IchigoJam 仕様へ戻し (IchigoJam-RP2040Zero-NTSC 9f52b3e 準拠):
+  WS.LED n{,repeat} (port 8=LED (GP2) 固定・配列 [0] から GRB 3 要素/LED・最大 119 個・
+  リピートでタイル送信)。内蔵 LED (CYW43) は
+  NEO.SETUP 0,1 + NEO.PIXEL で制御。拡張 WS コマンド (WS.MODE/WS.PUT/
+  WS.MATRIX/WS.XY/WS.SETUP/WS.BRIGHTNESS) を削除。NEO.*/NEOSCROLL.*/
+  NEO.BRIGHTNESS は 8KB 専用バッファ経由で従来どおり動作
 ・IchigoJam BASIC 1.6.1 4K 版 (GivetakeJam_P rp2350-16130 準拠) を
   Raspberry Pi Pico 2 W (RP2350A + CYW43439) へ移植
   タイトル表記: Milkjam Basic 1.6.1 by PICO 2W forked by NEXTDAY

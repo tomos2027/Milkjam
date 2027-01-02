@@ -27,17 +27,17 @@ BME280 (temp/humidity/pressure) / BH1750 (lux) / LTR390 (lux2/UV) / VL53L0X (dis
 |---|---|---|---|
 | `SWITCH 0` | **DVI (HDMI)** 720x480p60 (TV-compatible 480p) | GP12-19 (Pico DVI sock) | 270MHz |
 | `SWITCH 1` | **NTSC composite** | GP3 (75Ω+560pF external circuit) | 157.5MHz |
-| `SWITCH 2` | **TFT LCD ILI9341** | GP12-16 (**exclusive with HDMI**) | 270MHz |
+| `SWITCH 2` | **TFT LCD ILI9341 / ST7789 (2.8" 320x240)** | GP12-16 (**exclusive with HDMI**) | 270MHz |
 | `SWITCH 3` | **WEB** — NTSC output continues + the same screen is shown in a web browser via the built-in WiFi AP (with keyboard input) | GP3 + WiFi | 157.5MHz |
 
-- `SWITCH 2,1` rotates the TFT by 180°. The mode and rotation are saved to flash and restored on the next boot
+- `SWITCH 2,1` rotates the TFT by 180°. `SWITCH 2,<flip>,<type>` also selects the panel type (3rd argument): `0`=ILI9341, `1`=ST7789 2.8-inch 320x240 (with INVON), `2`=ST7789 (no INVON) — switch between `1` and `2` if the display appears black/white inverted. The mode, rotation and panel type are saved to flash and restored on the next boot
 - **WEB display mode** (`SWITCH 3`): while the NTSC composite output keeps running locally, the board becomes a WiFi access point (default SSID `Milkjam-xxxx` / pass `12345678`, change with `EJ SETAPSSID` / `EJ SETAPPASS`) and serves `http://192.168.4.1`, which shows the **same screen as NTSC in a web browser** and accepts **keyboard input from the browser** (WebSocket, 20fps row-diff updates — animations during RUN stay live; monochrome/zoom VIDEO 1-4 and color VIDEO 9/10 `COLOR`/`PAL`/`ATTR` are reproduced exactly like NTSC). Switching to `SWITCH 0-2` stops the AP and reconnects to the home WiFi if configured (ThingsBoard/NTP pause while the AP is active — see MANUAL.md chapter 3 / MANUAL_JA.md chapter 3)
 - **LCDON / LCDOFF commands** (new): the TFT LCD (GP12-16) shares pins with the HDMI sock (GP12-19), so they are used **exclusively**
   - `LCDON` — enable the LCD and switch to LCD mode. `SWITCH 0` (HDMI) is blocked afterwards (message only)
   - `LCDOFF` — disable the LCD (switches to HDMI if in LCD mode). `SWITCH 2` (LCD) is blocked afterwards
   - NTSC (GP3) is always switchable (not a shared pin). The default is LCDOFF (DVI/HDMI); the lock state and display mode are saved to flash and restored on reboot
-- **WS.LED** (WS2812B): ports 0-7 and 9-11 (0=**on-board LED (CYW43)**, 1-6=OUT1-6, 7=LED/GP2, 9-11=OUT9-11 shared with IN2-4). **Driven by PIO**, so long LED tapes do not disturb the display or USB keyboard. Blocked on shared pins (ports 1/3/4/10/11) while SDON. `WS.LED 0,n` toggles the Pico 2 W on-board LED (single-color: lit when any of array [0]-[2] is non-zero)
-- **WS2812 extended commands** (ported from IchigoJam-RP2040Zero-NTSC): `WS.MODE` (pixel data formats 0-3 + offset, mode 3 = 8KB dedicated buffer up to 2730px), `WS.PUT`/`WS.MATRIX`/`WS.XY` (matrix drawing by x,y), `WS.SETUP` (LED count limit / signal invert), `WS.BRIGHTNESS`/`NEO.BRIGHTNESS` (global brightness 0-255), `NEO.*` (strip control with RGB555 packed colors and color symbols), `NEOSCROLL.*` (dot-matrix text scrolling, IchigoJam 8x8 font and `NEOSCROLL.CHR`), `RGB()` (RGB332 conversion). See `docs/NEO_JA.md` (Japanese)
+- **WS.LED** (WS2812B): **official IchigoJam spec** — `WS.LED n{,repeat}` sends n LEDs of GRB data from array [0] (up to 119 LEDs), fixed to **OUT1 (GP8)**. **Driven by PIO**, so long LED tapes do not disturb the display or USB keyboard. Blocked while SDON (OUT1 is shared with the SD MISO). Other ports (OUT2-6, LED/GP2, OUT9-11) and the Pico 2 W on-board LED (CYW43) are available via `NEO.SETUP` (NEO port 0=on-board LED)
+- **WS2812 extended commands** (ported from IchigoJam-RP2040Zero-NTSC): `NEO.BRIGHTNESS` (global brightness 0-255 for NEO.* / NEOSCROLL.* output), `NEO.*` (strip control with RGB555 packed colors and color symbols), `NEOSCROLL.*` (dot-matrix text scrolling, IchigoJam 8x8 font and `NEOSCROLL.CHR`), `RGB()` (RGB332 conversion). See `docs/NEO_JA.md` (Japanese)
 - **PCA9685 / DISTANCE**: `PCA9685.SETUP/SETFREQ/PWM` (I2C 16ch PWM/servo, `docs/PCA9685_JA.md` in Japanese), `DISTANCE(trig,echo)` (HC-SR04 ultrasonic distance in cm)
 
 ### SD card (`SDON` / `SDOFF`, slots 200-299)

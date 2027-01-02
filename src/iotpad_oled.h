@@ -312,7 +312,7 @@ static void iotpad_oled_init() {
     }
 }
 
-//===== OLED定期更新 (mainループから、padのmaybe_update_display相当の200msスロットル) =====
+//===== OLED定期更新 (mainループ+RUN中フックIJB_serviceから、padのmaybe_update_display相当のスロットル) =====
 static void iotpad_oled_update() {
     if (!oled_ok) return;
     //直接描画モード中も分割送信は継続する (OLEDON/OLEDPRINTの画面を完成させる)

@@ -11,8 +11,10 @@ LCDON
 LCDON
 
 [ 解説 ]
-TFT 液晶 (ILI9341・GP12-16) を有効化し、
-TFT (LCD) モードへ切り替えます。
+TFT 液晶 (ILI9341 / ST7789 2.8 インチ 320x240・
+GP12-16) を有効化し、TFT (LCD) モードへ切り替えます。
+パネル種別は SWITCH 2,<flip>,<type> で指定します
+(0=ILI9341、1=ST7789 INVON あり、2=ST7789 INVON なし)。
 以後 SWITCH 0 (HDMI) への切り替えはブロックされ、
 実行すると HDMI disabled (LCDOFF to use) と表示して
 切り替えを行いません (プログラムは継続します)。

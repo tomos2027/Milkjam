@@ -877,7 +877,7 @@ S_INLINE int func_ej() {
 //  [n+8]=距離0.1cm                                        (VL53L0X、無効=0)
 //  [n+9]=状態フラグ (bit0:BME280 bit1:BH1750 bit2:LTR390 bit3:VL53L0X bit4:DS18B20 bit5:RTC)
 //  [n+10]=年 [n+11]=月 [n+12]=日 [n+13]=時 [n+14]=分 [n+15]=秒 (RTC→JST、RTCなし=0)
-//※値は1秒周期のバックグラウンド読み取り値 (EJ GET*・ThingsBoard送信と同一)
+//※値は1秒周期のバックグラウンド読み取り値 (EJ GET*・ThingsBoard送信と同一。RUN中もIJB_serviceフックで更新される)
 S_INLINE void command_pad_in() {
     Token t; Token_get(t);
     if (t.code != TOKEN_ARRAY) {

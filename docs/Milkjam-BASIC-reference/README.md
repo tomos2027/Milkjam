@@ -26,7 +26,7 @@ SD カードを 1 枚の Pico 2 W に統合した IoT 向け BASIC で、
 
 - `SWITCH 0` DVI (HDMI) 出力 720x480p60 (TV 互換 480p)
 - `SWITCH 1` NTSC コンポジット出力 (GP3、カラー対応)
-- `SWITCH 2` TFT 液晶 ILI9341 出力 (GP12-16、白黒)
+- `SWITCH 2` TFT 液晶 ILI9341 / ST7789 (2.8 インチ 320x240) 出力 (GP12-16、白黒。`SWITCH 2,<flip>,<type>` でパネル種別指定)
 
 ### バージョン表記の注意
 
@@ -51,10 +51,9 @@ NTSC モードでのみ動作するコマンドは
 - `SOUND` PSG レジスタ (R0-R13) 直接操作
 - `SWITCH` 0=DVI / 1=NTSC / 2=TFT (TFT は 180° 回転指定可) / 3=WEB (WiFi AP+ブラウザ)
 - `VIDEO` 9 (32x24 16 色) / 10 (42x27 16 色)
-- `WS.LED` ポート選択式 (0=内蔵 LED・1-6=OUT1-6・7=LED・9-11=OUT9-11)
-- `WS.MODE` / `WS.PUT` / `WS.MATRIX` / `WS.XY` / `WS.SETUP` WS2812 マトリクス・専用バッファ
-- `WS.BRIGHTNESS` / `NEO.BRIGHTNESS` WS2812 送信時の全体輝度 (0-255)
-- `NEO.*` / `NEOSCROLL.*` WS2812 ストリップ・ドットマトリクス (IchigoJam 8x8フォント・`NEOSCROLL.CHR` 対応、docs/NEO_JA.md 参照)
+- `WS.LED` 公式 IchigoJam 仕様 (`WS.LED n{,repeat}`、OUT1 (GP8) 固定・配列 [0] から GRB・最大 119 個)
+- `NEO.BRIGHTNESS` NEO.* / NEOSCROLL.SHOW 送信時の全体輝度 (0-255)
+- `NEO.*` / `NEOSCROLL.*` WS2812 ストリップ・ドットマトリクス (他ポート・内蔵 LED は NEO.SETUP、IchigoJam 8x8フォント・`NEOSCROLL.CHR` 対応、docs/NEO_JA.md 参照)
 - `RGB()` RGB332 変換 (COLOR 引数にも使用可)
 - `PCA9685.*` I2C 16ch PWM/サーボ (docs/PCA9685_JA.md 参照)
 - `DISTANCE()` HC-SR04 超音波距離センサ

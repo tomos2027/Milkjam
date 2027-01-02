@@ -1,6 +1,6 @@
 //NEO.* / NEOSCROLL.* — WS2812ストリップ・マトリクス制御 (Annex WiFi互換コマンド群)
-//NEO.*はWS.PUT/WS.MATRIXと同じ8KB専用バッファ (ws_matrix_buf、GRB 3バイト/px) を共用する
-//(WS.SETUPの信号反転・SDON中の共有ピン保護はws_out経由で自動的に有効)
+//NEO系は8KB専用バッファ (ws_matrix_buf、GRB 3バイト/px) を使用する
+//(SDON中の共有ピン保護はws_out経由で自動的に有効)
 //色は16bit RGB555パック (R<<10|G<<5|B、0-32767。BASICの式が16bitのためAnnexの24bit色は不可)
 //明るさ・ブレンドのgain/progressは1/256固定小数 (256=1.0倍)
 #ifndef __EXT_NEO_H__
@@ -9,7 +9,7 @@
 
 //===== NEO.* (ストリップ) =====
 
-static int neo_port = 9; // NEO.SETUP port (WS.LEDポート番号0-11、既定9=OUT9/GP26・IN2と共有。Milkjam版はGP15外部WS2812ポートが無いため)
+static int neo_port = 9; // NEO.SETUP port (NEOポート番号0-11、既定9=OUT9/GP26・IN2と共有。Milkjam版はGP15外部WS2812ポートが無いため)
 static int neo_leds = 8; // NEO.SETUP nb_led (1-2730)
 
 static int neo_clamp8(int v) {
@@ -35,7 +35,7 @@ static int16 neo_pack555(int r, int g, int b) {
 //専用バッファのposへGRB888書込み (色成分は0-255にクランプ)
 static void neo_put_px(int pos, int r, int g, int b) {
     uint8_t* p = ws_matrix_buf + (size_t)pos * 3;
-    p[0] = (uint8_t)neo_clamp8(g); // GRB順で格納 (WS.LED mode3と同一形式)
+    p[0] = (uint8_t)neo_clamp8(g); // GRB順で格納
     p[1] = (uint8_t)neo_clamp8(r);
     p[2] = (uint8_t)neo_clamp8(b);
 }
@@ -53,8 +53,6 @@ static void neo_zero_px(int pos) {
 
 //NEO.REFRESH — 専用バッファをNEO.SETUPのポート/LED数で送信
 static void neo_refresh() {
-    ws_data_mode = WS_MODE_BUFFER;
-    ws_data_offset = 0;
     ws_out(neo_port, neo_leds, 1);
 }
 
@@ -111,7 +109,7 @@ static int neo_func_args(int* out, int count) {
     return 1;
 }
 
-//NEO.SETUP port{,nb_led} — ポート (WS.LEDと同じ0-11) とLED数 (1-2730)
+//NEO.SETUP port{,nb_led} — NEOポート (0-11) とLED数 (1-2730)
 S_INLINE void command_neo_setup() {
     int port = token_expression();
     IJB_ERR_CHK();
@@ -123,8 +121,6 @@ S_INLINE void command_neo_setup() {
     }
     neo_port = port;
     neo_leds = nb;
-    ws_data_mode = WS_MODE_BUFFER; // 専用バッファ (mode3)・オフセット0へ
-    ws_data_offset = 0;
 }
 
 //NEO.PIXEL pos,R,G,B{,disable} / NEO.PIXEL pos,COLOR{,disable} / NEO.PIXEL pos,"記号"{,disable}
@@ -502,7 +498,7 @@ S_INLINE int func_neo_bilinearblend() {
 #define NS_CANVAS_MAX 8192 // キャンバス最大ピクセル数 (RGB555 2バイト/px、16KB)
 static uint16_t ns_canvas[NS_CANVAS_MAX];
 static int ns_used = 0;        // NEOSCROLL.SETUP済みか (DELETEで0)
-static int ns_port = 9;        // 出力ポート (WS.LEDと同じ0-11、既定9=OUT9/GP26)
+static int ns_port = 9;        // 出力ポート (NEOポート0-11、既定9=OUT9/GP26)
 static int ns_dw = 8, ns_dh = 8; // 表示寸法 (devices*mw × lines*mh)
 static int ns_mw = 8, ns_mh = 8; // モジュール寸法 (NEOSCROLL.SETUPのmw,mh、既定8x8)
 static int ns_cw = 8, ns_ch = 8; // キャンバス寸法 (省略時=表示寸法)
@@ -1013,8 +1009,6 @@ S_INLINE void command_ns_show() {
             ws_matrix_buf[idx * 3 + 2] = (uint8_t)b;
         }
     }
-    ws_data_mode = WS_MODE_BUFFER;
-    ws_data_offset = 0;
     ws_out(ns_port, ns_dw * ns_dh, 1);
 }
 

@@ -28,7 +28,7 @@ For setup instructions, see [README.md](README.md).
 | Function | GP | Notes |
 |---|---|---|
 | **DVI (HDMI) output** | **GP12-19** | Pico DVI sock (SWITCH 0, 720x480p60) |
-| **TFT LCD ILI9341** | **GP12-16** | SCK=GP14, MOSI=GP15, CS=GP13, DC=GP16, RESET=GP12 (SWITCH 2, **exclusive with HDMI** → managed by LCDON/LCDOFF) |
+| **TFT LCD ILI9341 / ST7789 (2.8" 320x240)** | **GP12-16** | SCK=GP14, MOSI=GP15, CS=GP13, DC=GP16, RESET=GP12 (SWITCH 2, panel type via `SWITCH 2,<flip>,<type>`, **exclusive with HDMI** → managed by LCDON/LCDOFF) |
 | NTSC composite output | GP3 | Same as IchigoJam_P (video out via 75Ω+560pF circuit) |
 | **SD card (FAT32)** | **GP6/8/10/11 + GP7** | CS=GP6, detect=GP7, MISO=GP8, CLK=GP10, MOSI=GP11 (time-shared with IN3/IN4/OUT1/OUT3/OUT4, toggle with SDON/SDOFF) |
 | I2C bus (sensors/OLED/RTC) | GP4 (SDA) / GP5 (SCL) | 3.3V, pull-ups required on module side |
@@ -100,7 +100,8 @@ Normal boot, WiFi, sensor, and PSG diagnostic logs are not printed. Only a hardf
 
 - `SWITCH` (no argument) — toggles to the next mode (DVI→NTSC→TFT→WEB→DVI; blocked modes are skipped)
 - `SWITCH 2,1` — rotates the TFT by 180° (`SWITCH 2,0` restores normal orientation)
-- The mode and rotation are **saved to flash** and restored on the next boot
+- `SWITCH 2,<flip>,<type>` — selects the TFT panel type (3rd argument): `0`=ILI9341 (default), `1`=ST7789 2.8-inch 320x240 (with INVON), `2`=ST7789 (no INVON). **Saved to flash** and used at boot. When changed while in TFT mode the panel is re-initialized immediately. If the display appears black/white inverted, switch between `1` and `2` (e.g. `SWITCH 2,0,1`)
+- The mode, rotation and panel type are **saved to flash** and restored on the next boot
 - In NTSC mode the CPU runs at 157.5MHz, so BASIC executes slower than in the 270MHz modes
 - The TFT uses differential updates; static screens do not touch the SPI bus (monochrome 2-color display, same as DVI)
 - **The TFT time-shares SPI1 with the SD card**: while SDON the display keeps updating; it only pauses for the moment an SD transfer is in progress (SDOFF ends the SD session)
@@ -247,7 +248,8 @@ Programs can be saved to an FAT32 SD card (≤32GB recommended; reformat SDXC as
 | `EJ GETDISTANCE` | `45.6` | x10 (0.1cm, 0 if invalid) |
 
 - `GETxxx2` forms return x100 numbers (e.g. `GETTEMP2` → 2350). Function form `?EJ("GETTEMP2")` also works (quotes optional: `?EJ(GETTEMP2)`)
-- **SET* value cache**: `EJ SETTEMP 25` etc. pins a value (`TEMP Set:25`); `EJ SETCLEAR` releases; `EJ SETALL` caches all current values
+- **Sensor values are 1-second background readings**, also updated while a BASIC program runs (same values as `PAD.IN`, `GETALL` and TB payloads)
+- **SET* value cache**: `EJ SETTEMP 25` etc. pins a value (`TEMP Set:25`); `EJ SETCLEAR` releases; `EJ SETALL` caches all current values. **After SET*, GET* returns the pinned value** (the OLED keeps showing live raw values; run `EJ SETCLEAR` to release)
 - **Offset calibration**: `EJ OFFSETTEMP 1.5` etc. (5 types, saved to flash, `TmpOfs:1.5`), `EJ GETOFFSET` shows, `EJ OFFSETCLEAR` resets all, `EJ CALIBEXTTEMP` auto-calibrates body temp and ext temp 2 against ext temp 1
 
 ### ThingsBoard

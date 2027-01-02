@@ -28,7 +28,7 @@ Milkjam (IchigoJam BASIC 1.6.1 4K版ベース / Raspberry Pi Pico 2 W) の使用
 | 機能 | GP | 備考 |
 |---|---|---|
 | **DVI (HDMI) 出力** | **GP12-19** | Pico DVI sock (SWITCH 0、720x480p60) |
-| **TFT液晶 ILI9341** | **GP12-16** | SCK=GP14、MOSI=GP15、CS=GP13、DC=GP16、RESET=GP12 (SWITCH 2、**HDMIピンと排他** → LCDON/LCDOFFで管理) |
+| **TFT液晶 ILI9341 / ST7789 (2.8" 320x240)** | **GP12-16** | SCK=GP14、MOSI=GP15、CS=GP13、DC=GP16、RESET=GP12 (SWITCH 2、パネル種別は `SWITCH 2,<flip>,<type>` で指定、**HDMIピンと排他** → LCDON/LCDOFFで管理) |
 | NTSCコンポジット出力 | GP3 | IchigoJam_Pと同一 (75Ω+560pFの回路でビデオ端子へ) |
 | **SDカード (FAT32)** | **GP6/8/10/11 + GP7** | CS=GP6、検出=GP7、MISO=GP8、CLK=GP10、MOSI=GP11 (IN3/IN4/OUT1/OUT3/OUT4と時分割共有、SDON/SDOFFで切替) |
 | I2Cバス (センサー・OLED・RTC) | GP4 (SDA) / GP5 (SCL) | 3.3V、プルアップは基板側または内蔵 |
@@ -100,7 +100,8 @@ WS.LED (WS2812B): 公式IchigoJam仕様 (`WS.LED n{,repeat}`、OUT1/GP8固定、
 
 - `SWITCH` (引数なし) — 次のモードへトグル (DVI→NTSC→TFT→WEB→DVI。ブロック中のモードはスキップ)
 - `SWITCH 2,1` — TFTを180°回転 (`SWITCH 2,0` で通常向きに戻る)
-- モードと回転設定は**flashに保存**され、次回起動時にそのモードで起動する
+- `SWITCH 2,<flip>,<type>` — TFTのパネル種別を指定する (第3引数): `0`=ILI9341 (既定)、`1`=ST7789 2.8インチ320x240 (INVONあり)、`2`=ST7789 (INVONなし)。**flashに保存**され、起動時にも同じパネルで初期化する。TFTモード中に変更すると即座に再初期化する。表示が白黒反転する場合は `1` と `2` を切り替える (例: `SWITCH 2,0,1`)
+- モードと回転設定・パネル種別は**flashに保存**され、次回起動時にそのモードで起動する
 - NTSC/WEBモードはCPUが157.5MHz駆動のため、BASICの実行速度は270MHzモードより遅い
 - TFTモードは差分更新のため、静止画中はSPIバスに触れない (表示はDVIと同じ白黒2色)
 - **TFTとSDカードはSPI1を時分割共有**します。SDON中も画面更新は継続し、SD転送実行中の瞬間のみ画面更新が止まります (SDOFFでSDセッション終了)
@@ -258,7 +259,8 @@ FAT32形式のSDカード (≤32GB推奨、SDXCはFAT32で再フォーマット)
 | `EJ GETDISTANCE` | `45.6` | ×10 (0.1cm、無効=0) |
 
 - `GETxxx2` 形は×100の数値 (例: `GETTEMP2` → 2350)。関数形式 `?EJ("GETTEMP2")` も可 (引用符なし `?EJ(GETTEMP2)` 動作)
-- **SET*値キャッシュ**: `EJ SETTEMP 25` 等で値を固定 (`TEMP Set:25`)、`EJ SETCLEAR` で解除、`EJ SETALL` で現在値を一括キャッシュ
+- **センサー値は1秒周期のバックグラウンド読み取り値**。BASICプログラムRUN中も更新される (`PAD.IN`・`GETALL`・TB送信ペイロードと同一の値)
+- **SET*値キャッシュ**: `EJ SETTEMP 25` 等で値を固定 (`TEMP Set:25`)、`EJ SETCLEAR` で解除、`EJ SETALL` で現在値を一括キャッシュ。**SET*実行後はGET*が固定値になる** (OLED表示は生値のままなので変化し続ける点に注意、トラブル時は `EJ SETCLEAR` で解除)
 - **オフセット較正**: `EJ OFFSETTEMP 1.5` 等5種 (flash不揮発、`TmpOfs:1.5`)、`EJ GETOFFSET` 表示、`EJ OFFSETCLEAR` 全消去、`EJ CALIBEXTTEMP` で外気温1を基準に本体温度と外気温2を自動較正
 
 ### ThingsBoard

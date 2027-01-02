@@ -121,12 +121,14 @@ static int IJB_wait(int n, int active) {
             _g.linecnt = 0;
             n = -n;
             while (_g.linecnt < n) {
+                IJB_service(); //WAIT中もセンサー/OLED更新を継続 (basic.hで前方宣言)
                 if (stopExecute())
                     return 1;
             }
         } else {
             uint64 start = time_us_64();
             while (time_us_64() - start < n * 16666) { //16666 ≒ 1000000 / 60
+                IJB_service(); //WAIT中もセンサー/OLED更新を継続
                 if (stopExecute())
                     return 1;
             }

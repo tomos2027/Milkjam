@@ -1,4 +1,6 @@
-//TFT液晶 (ILI9341) ドライバ — Milkjam (Raspberry Pi Pico 2 W)
+//TFT液晶 (ILI9341 / ST7789 2.8インチ320x240) ドライバ — Milkjam (Raspberry Pi Pico 2 W)
+//パネル種別はSWITCH 2,<flip>,<type>で指定 (0=ILI9341、1=ST7789+INVON、2=ST7789+INVOFF、flash保存)。
+//ST7789もILI9341と同一の320x240横レイアウトのため描画系は共通 (差分は初期化シーケンスのみ)
 //接続ピン (GP12-16) はDVI (HDMI sock、GP12-19) と共用のため排他で使用する:
 //  LCDON中はSWITCH 0 (HDMI) への切替を禁止、LCDOFF中はSWITCH 2 (TFT) への切替を禁止 (SWITCHは排他を保証)
 //  SCK=GP14 (19番ピン)、MOSI=GP15 (20番ピン)、CS=GP13 (17番ピン)、DC=GP16 (21番ピン)、RESET=GP12 (16番ピン)
@@ -41,6 +43,18 @@ static uint8_t tft_shadow_invert = 0;
 static uint8_t tft_shadow_mag = 0;
 static bool tft_flip = false;//SWITCH 2,1: 画面を180°回転 (MADCTL 0xE8=MV|MX|MY)
 static bool tft_madctl_pending = false;//tft_set_flipで設定、tft_update内でMADCTL書換+全画面消去
+
+//パネル種別 (SWITCH 2,<flip>,<type>で指定、flash config [189]に保存、起動時に復元):
+//  0=ILI9341 (既定)、1=ST7789 (INVONあり)、2=ST7789 (INVONなし)
+//※MISO (SDO) は未接続のためコントローラのID自動判別は不可 — 表示が白黒反転する場合は1⇔2で切替する
+//※2.8インチ320x240のST7789はILI9341と同一の320x240横レイアウトのため、描画系 (ウィンドウ設定/
+//  セル差分更新/SD共有/回転) は共通。差分は初期化シーケンスのみ (tft_hw_init_st7789)
+#define TFT_PANEL_ILI9341 0
+#define TFT_PANEL_ST7789_INVON 1
+#define TFT_PANEL_ST7789_INVOFF 2
+#define TFT_PANEL_MAX TFT_PANEL_ST7789_INVOFF
+static uint8_t tft_panel_type = TFT_PANEL_ILI9341;
+static bool tft_reinit_pending = false;//パネル種別変更後の再初期化要求 (tft_update/tft_startで消費)
 
 static int tft_active() {
     return tft_initialized && !tft_stopped;
@@ -105,8 +119,47 @@ static void tft_spi_init() {
     gpio_set_function(TFT_PIN_MOSI, GPIO_FUNC_SPI);
 }
 
-//ILI9341の初期化シーケンス (Adafruit ILI9341準拠の標準的な設定)
+//ST7789 (320x240、2.8インチ) の初期化シーケンス
+//(phyllosoma rp2350_lcd_2.c のST7789実績シーケンス準拠。白黒2色のためガンマ/色順序は表示に影響しない)
+static void tft_hw_init_st7789() {
+    gpio_put(TFT_PIN_CS, 1);
+    //ハードウェアリセット
+    gpio_put(TFT_PIN_RESET, 1);
+    sleep_ms(100);
+    gpio_put(TFT_PIN_RESET, 0);
+    sleep_ms(100);
+    gpio_put(TFT_PIN_RESET, 1);
+    sleep_ms(100);
+    tft_write_reg(0x11, NULL, 0);//SLPOUT
+    sleep_ms(120);
+    static const uint8_t colmod[] = {0x55};//16bpp
+    tft_write_reg(0x3A, colmod, 1);
+    static const uint8_t lcmctrl[] = {0x00};
+    tft_write_reg(0xC0, lcmctrl, 1);
+    static const uint8_t gmctrp[] = {0xD0, 0x08, 0x0F, 0x06, 0x06, 0x33, 0x30, 0x33, 0x47, 0x17, 0x13, 0x13, 0x2B, 0x31};
+    tft_write_reg(0xE0, gmctrp, 14);
+    static const uint8_t gmctrn[] = {0xD0, 0x0A, 0x11, 0x0B, 0x09, 0x07, 0x2F, 0x33, 0x47, 0x38, 0x15, 0x16, 0x2C, 0x32};
+    tft_write_reg(0xE1, gmctrn, 14);
+    sleep_ms(120);
+    uint8_t madctl = tft_flip ? 0xE8 : 0x28;//横長 (MV|BGR、180°回転時はMV|MX|MY。白黒2色なので色順序は影響しない)
+    tft_write_reg(0x36, &madctl, 1);
+    if (tft_panel_type == TFT_PANEL_ST7789_INVON) {
+        tft_write_reg(0x21, NULL, 0);//INVON (IPSパネル向け、白黒が反転する場合はINVOFFのtype 2を使う)
+    } else {
+        tft_write_reg(0x20, NULL, 0);//INVOFF
+    }
+    tft_write_reg(0x29, NULL, 0);//DISPON
+    sleep_ms(50);
+    tft_fill_black();
+}
+
+//パネル種別に応じた初期化の分岐
 static void tft_hw_init() {
+    if (tft_panel_type != TFT_PANEL_ILI9341) {
+        tft_hw_init_st7789();
+        return;
+    }
+    //ILI9341の初期化シーケンス (Adafruit ILI9341準拠の標準的な設定)
     gpio_put(TFT_PIN_CS, 1);
     //ハードウェアリセット
     gpio_put(TFT_PIN_RESET, 1);
@@ -202,6 +255,16 @@ static void tft_update_impl(bool visible_cursor, bool sd_coexist) {
     if (!tft_active() || !vram) {
         return;
     }
+    if (tft_reinit_pending) {
+        //パネル種別変更の反映: 新しいパネルで再初期化して全セル再描画する。
+        //SWITCHコマンドの実行 (メインスレッド) と本関数 (60Hzタイマー割り込み内) が
+        //SPI1を同時に触らないよう、再初期化はこのタイマー側で行う (tft_madctl_pendingと同一パターン)。
+        //TFTモード外で種別が変更された場合はtft_start側で消費する
+        tft_reinit_pending = false;
+        tft_hw_init();
+        tft_force_redraw = true;
+        return;
+    }
     bool blink = ((frames >> 4) & 1) != 0;
     int ccx = -1, ccy = -1;
     if (blink && visible_cursor && _g.cursory >= 0 && _g.cursorx >= 0 && _g.cursorx < SCREEN_W && _g.cursory < SCREEN_H) {
@@ -275,6 +338,12 @@ void tft_set_flip(bool flip) {
 }
 
 void tft_start() {
+    if (tft_reinit_pending) {
+        //パネル種別変更後の最初のTFT開始: メインスレッド側で再初期化する
+        //(TFTモード中の変更はtft_updateが消費するため通常ここには来ない)
+        tft_initialized = false;
+        tft_reinit_pending = false;
+    }
     if (sd_pins_reserved) {
         sd_card_off();
     }

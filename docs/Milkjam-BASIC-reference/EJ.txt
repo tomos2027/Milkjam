@@ -65,6 +65,10 @@ EJ GETTIME,[n] は配列 6 スロット [n]～[n+5] に
 
   センサー値取得 (表示値=実数値、代入値=0.1 単位。
   GETxxx2 形は代入値 ×100):
+    センサー値は 1 秒周期のバックグラウンド読み取り値で、
+    BASIC プログラム実行中も更新されます
+    (PAD.IN・GETALL・ThingsBoard 送信と同一の値)。
+    SET* 実行後は GET* が固定値になります (SETCLEAR で解除)。
     GETTEMP / GETTEMP2       温度 (BME280、0.1℃)
     GETEXTTEMP1 / GETEXTTEMP2   外気温 1 (DS18B20)
     GETEXTTEMP12 / GETEXTTEMP22 外気温 2 (DS18B20)
